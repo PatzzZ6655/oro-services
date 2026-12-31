@@ -1,5 +1,6 @@
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import {openN2FinancialScope,readN2QuoteList} from "@/lib/platform/cutover/n2-financial-view";
+import {formalMutationGuardOn,frozenFormalMutationBlocked,frozenQuoteUpdateMessage} from "@/lib/platform/quotes/online/formal-pdf/mutation-guard";
 import {listFormalArchives} from "@/lib/platform/quotes/online/formal-pdf/archive-list";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { draftQuoteSections, reviseQuoteSections } from "@/lib/jobs-app/draft-ai";
@@ -695,11 +696,20 @@ export async function POST(request: Request) {
     const docId = typeof input.docId === "string" ? input.docId.trim() : "";
     if (!docId) return jobsJson({ ok: false, mode: "quoteRefresh", sent: false, message: "Open the Google Doc first. The PDF was not changed." }, 400);
     try {
+      const protectFormal = formalMutationGuardOn();
+      const openedForGuard = protectFormal ? await openBillingQuery() : null;
+      const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
+      const requestedNumber = typeof input.number === "string" ? input.number.trim() : "";
+      if (protectFormal) {
+        if (!openedForGuard) return jobsJson({ok:false,mode:"quoteRefresh",sent:false,message:"Formal quotation authority unavailable. Nothing was changed."},503);
+        if (await frozenFormalMutationBlocked(openedForGuard.query,{business,jobId,number:requestedNumber,pageId,docId})) return jobsJson({ok:false,mode:"quoteRefresh",sent:false,message:frozenQuoteUpdateMessage},409);
+      }
       const token = await quoteDriveToken(fetch);
       const document = await readQuoteDocText(docId, fetch, token);
       const figures = quoteFiguresFromText(document.text);
-      const openedForAmounts = await openBillingQuery();
-      const quoteNumber = (typeof input.number === "string" && input.number.trim()) || figures.quoteId;
+      const openedForAmounts = openedForGuard ?? await openBillingQuery();
+      const quoteNumber = requestedNumber || figures.quoteId;
+      if (protectFormal && openedForAmounts && await frozenFormalMutationBlocked(openedForAmounts.query,{business,jobId,number:figures.quoteId || quoteNumber,pageId,docId})) return jobsJson({ok:false,mode:"quoteRefresh",sent:false,message:frozenQuoteUpdateMessage},409);
       const saved = openedForAmounts ? await readQuoteAmounts(openedForAmounts.query, jobId, quoteNumber).catch(() => null) : null;
       const plan = planQuotePdfReplace({ testJob, flagOn, quoteId: quoteNumber || figures.quoteId, docTitle: document.title });
       const realQuote = testJob && (/^EMB_Q_|^EMP_Q_/.test(quoteNumber.trim()) || figures.quoteId.trim() === "EMB_Q_0064");
@@ -720,7 +730,9 @@ export async function POST(request: Request) {
             const replaced = await replaceQuotePdf({ token: full, docId, title: document.title, business, fetchImpl: fetch });
             pdfId = replaced.fileId;
             pdfUrl = quoteFileLink(replaced.fileId, replaced.webViewLink);
-            pdfNote = replaced.trashed === 0
+            pdfNote = replaced.retained > 0
+              ? `Saved ${replaced.fileName} in Recently. ${replaced.retained} older PDF(s) could not be moved to trash; check before another update.`
+              : replaced.trashed === 0
               ? `Saved ${replaced.fileName} in Recently. No older PDF had that name.`
               : `Moved ${replaced.trashed} PDF${replaced.trashed === 1 ? "" : "s"} named ${replaced.fileName} to trash and saved the new one in Recently.`;
             const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
@@ -842,6 +854,12 @@ export async function POST(request: Request) {
           ...quoteLinks(choice.page),
           message: "This job already has a quote document. A new copy was not made.",
         });
+      }
+      if (formalMutationGuardOn() && (choice.action === "fill" || choice.action === "reuse")) {
+        const opened=await openBillingQuery();
+        if(!opened)return jobsJson({ok:false,mode:"quoteCreate",message:"Formal quotation authority unavailable. Nothing was changed."},503);
+        if(await frozenFormalMutationBlocked(opened.query,{business,jobId,number:choice.page.quoteId,pageId:choice.page.pageId,docId:choice.page.docId}))
+          return jobsJson({ok:false,mode:"quoteCreate",message:frozenQuoteUpdateMessage},409);
       }
       // Decide the document provider before claiming a real number or writing a page.
       // A native quote does not require a legacy Make URL.
@@ -1073,6 +1091,14 @@ export async function POST(request: Request) {
     const pageId = typeof input.pageId === "string" ? input.pageId.trim() : "";
     if (!kind || !docId || !pageId) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Open that document first. The PDF was not changed." }, 400);
     try {
+      if(formalMutationGuardOn()){
+        const opened=await openBillingQuery();
+        if(!opened)return jobsJson({ok:false,mode:"quoteDocRefresh",sent:false,message:"Formal quotation authority unavailable. Nothing was changed."},503);
+        // A genuine variation has a different source Doc; do not block it merely
+        // because the original quotation has an active online link.
+        if(await frozenFormalMutationBlocked(opened.query,{business,jobId,docId}))
+          return jobsJson({ok:false,mode:"quoteDocRefresh",sent:false,message:frozenQuoteUpdateMessage},409);
+      }
       const full = await driveFullAccessToken(fetch);
       if (!full) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "Drive is not connected. The PDF was not changed." }, 503);
       const named = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}?fields=name&supportsAllDrives=true`, {
@@ -1084,7 +1110,7 @@ export async function POST(request: Request) {
       if (!titleName) return jobsJson({ ok: false, mode: "quoteDocRefresh", message: "That document could not be read. The PDF was not changed." }, 502);
       const folderId = kind === "flourish" ? flourishFolderId : kind === "aftercare" ? aftercareQuoteRecentFolder : undefined;
       const replaced = await replaceQuotePdf({ token: full, docId, title: kind === "flourish" ? `${(typeof input.number === "string" ? input.number : titleName).trim()}.pdf` : titleName, business, folderId, fetchImpl: fetch });
-      return jobsJson({ ok: true, mode: "quoteDocRefresh", sent: false, pdfUrl: replaced.webViewLink, message: `PDF saved for this document. Nothing was sent.` });
+      return jobsJson({ ok: true, mode: "quoteDocRefresh", sent: false, pdfUrl: replaced.webViewLink, message: replaced.retained ? `PDF saved; ${replaced.retained} older PDF(s) could not be moved to trash. Check before another update. Nothing was sent.` : `PDF saved for this document. Nothing was sent.` });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The PDF was not changed.";
       return jobsJson({ ok: false, mode: "quoteDocRefresh", message }, 502);

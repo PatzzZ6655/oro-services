@@ -13,7 +13,7 @@ import {createDryRunQuoteOtpMailer} from "@/lib/platform/quotes/online/mail";
 import {createSqlBookingCardStore} from "@/lib/platform/bookings/card/sql-store";
 import {mintBookingCard,readPublicBookingCard,submitBookingReschedule,reviewBookingReschedule} from "@/lib/platform/bookings/card/service";
 import {setOnlineQuoteStoreForTests} from "@/lib/platform/quotes/online/runtime";
-import {handlePublicQuoteOtp,handlePublicQuoteGet,handlePublicQuoteAccept,handleStaffMintQuote} from "@/lib/platform/quotes/online/handle";
+import {handlePublicQuoteOtp,handlePublicQuoteGet,handlePublicQuoteAccept,handlePublicQuoteDecline,handleStaffMintQuote} from "@/lib/platform/quotes/online/handle";
 import {setBookingCardStoreForTests} from "@/lib/platform/bookings/card/runtime";
 import {handlePublicBookingGet,handlePublicBookingReschedule,handleStaffMintBookingCard} from "@/lib/platform/bookings/card/handle";
 import {buildQuoteSnapshot,parseFrozenQuoteSnapshot,snapshotHashOf} from "@/lib/platform/quotes/online/snapshot";
@@ -163,7 +163,7 @@ test("A11 preserved historical snapshot is not reconstructed from today's legal 
   assert.equal(parseFrozenQuoteSnapshot({...frozen,totalIncGstCents:111}),null);
   assert.equal(parseFrozenQuoteSnapshot({...frozen,legalName:"changed without rehash"}),null);
 });
-test("A11 real PostgreSQL public handler acceptance and booking request survive independent store reads",async()=>{
+test("A11 disabled live public decision endpoints cannot consume valid OTP; core acceptance and booking request survive independent reads",async()=>{
   const db=await database();
   const old=process.env.QUOTE_OTP_SECRET;
   process.env.QUOTE_OTP_SECRET=secret;
@@ -172,7 +172,11 @@ test("A11 real PostgreSQL public handler acceptance and booking request survive 
     setOnlineQuoteStoreForTests(q.store);
     const input={signerName:"Synthetic signer",signerEmail:"owner@example.invalid",otp:q.code};
     const make=()=>new Request("https://example.invalid",{method:"POST",body:JSON.stringify(input)});
-    const accepted=await handlePublicQuoteAccept(make(),q.minted.token);assert.equal(accepted.status,200);
+    assert.equal((await handlePublicQuoteAccept(make(),q.minted.token)).status,503);
+    assert.equal((await handlePublicQuoteDecline(make(),q.minted.token)).status,503);
+    assert.equal((await q.second.findLinkById(q.minted.link.id))?.status,"published");
+    assert.equal((await q.second.listAudit(q.minted.link.id)).length,0);
+    assert.ok((await acceptQuoteLink({...input,token:q.minted.token},{store:q.store,secret})).ok);
     setOnlineQuoteStoreForTests(q.second);
     const replay=await handlePublicQuoteAccept(make(),q.minted.token);assert.notEqual(replay.status,200);
     assert.equal((await q.second.findLinkById(q.minted.link.id))?.status,"accepted");

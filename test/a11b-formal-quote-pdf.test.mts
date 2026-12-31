@@ -19,6 +19,7 @@ import {planFormalPairMail,renderFormalPairEml} from "@/lib/platform/quotes/onli
 import {applyLatestDocumentAmounts,clearDocumentAmountCache} from "@/lib/jobs-app/doc-amount-read";
 import {persistQuoteDocumentAmounts,useQuoteAmountStoreForTests} from "@/lib/jobs-app/quote-amount-store";
 import {useDocumentAmountCacheQueryForTests} from "@/lib/jobs-app/doc-amount-cache";
+import {formalMutationGuardOn,frozenFormalMutationBlocked} from "@/lib/platform/quotes/online/formal-pdf/mutation-guard";
 import {testBranchId} from "@/lib/platform/automations/types";
 import {setOnlineQuoteStoreForTests} from "@/lib/platform/quotes/online/runtime";
 const now=new Date("2026-12-29T03:00:00Z");
@@ -249,4 +250,28 @@ test("A11B a background amount write racing publication waits for the quote lock
    useQuoteAmountStoreForTests(undefined);
    await database.close();
  }
+});
+
+test("formal staff refresh/reuse guard protects the exact source without blocking unrelated drafts or withdrawn versions", async()=>{
+ const database=await db();
+ try{
+  const ref=qref();await addQuote(database,ref);
+  const store=createSqlOnlineQuoteStore(database.query,{orgId:"oro",requireTransaction:true,formalPdf:true});
+  const pair=await publishFormalPair(await source(ref),store,now);assert.ok(pair.ok);
+  const check=(input:Parameters<typeof frozenFormalMutationBlocked>[1])=>frozenFormalMutationBlocked(database.query,input);
+  assert.equal(await check({business:ref.business,jobId:ref.jobId,number:ref.quoteId}),true);
+  assert.equal(await check({business:ref.business,jobId:ref.jobId,pageId:"emoro-quote"}),true);
+  assert.equal(await check({business:"emporo",jobId:"wrong-job",number:"wrong-number",docId:ref.docId}),true);
+  assert.equal(await check({business:"emporo",jobId:"another-job",number:ref.quoteId}),false);
+  assert.equal(await check({business:ref.business,jobId:ref.jobId,number:"EMB_Q_9998",docId:"other-doc"}),false);
+  assert.equal(formalMutationGuardOn({PLATFORM_NEON_ONLY:"1"}),true);
+  assert.equal(formalMutationGuardOn({PLATFORM_QUOTE_PDF_PAIR_ENABLED:"0"}),false);
+  assert.ok((await withdrawQuoteLink({quoteLinkId:pair.value.link.id,reason:"Synthetic revision"},{store,now})).ok);
+  assert.equal(await check({business:ref.business,jobId:ref.jobId,number:ref.quoteId,docId:ref.docId}),false);
+  const route=readFileSync(new URL("../src/app/jobs/api/quote/route.ts",import.meta.url),"utf8");
+  const refresh=route.slice(route.indexOf('input.mode === "quoteRefresh"'),route.indexOf('input.mode === "quoteSimple"'));
+  assert.ok(refresh.indexOf("frozenFormalMutationBlocked")<refresh.indexOf("quoteDriveToken"));
+  const create=route.slice(route.indexOf('input.mode === "quoteCreate"'),route.indexOf('input.mode === "quoteDocRefresh"'));
+  assert.ok(create.indexOf("frozenFormalMutationBlocked")<create.indexOf("claimRealQuoteNumber"));
+ }finally{await database.close()}
 });
