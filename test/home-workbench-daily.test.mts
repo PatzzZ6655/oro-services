@@ -26,8 +26,7 @@ test("daily page distinguishes failed reads from valid emptiness and never silen
   assert.match(home,/showAllWaiting \? waiting : waiting\.slice\(0, 12\)/);
   assert.match(home,/Show all \$\{waiting.length\} jobs/);
   assert.match(home,/if \(jobLoad.current\) return jobLoad.current/);
-  assert.match(home,/if \(moneyLoad.current\) return moneyLoad.current/);
-  assert.match(home,/summary.missing > 0 && \(data.remaining \?\? 1\) > 0/);
+  assert.doesNotMatch(home,/money owed|loadMoney|moneyLoad|invoiceMoneySummary|\/jobs\/api\/docs/i);
   assert.match(home,/aria-label="Quick work navigation"/);
   assert.match(home,/>More tools<\/summary>/);
 });

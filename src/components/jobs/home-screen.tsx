@@ -19,8 +19,6 @@ import { mapsHref } from "@/lib/jobs-app/address";
 import { hiddenName, hiddenPhone } from "@/lib/platform/jobs/edit";
 import { normalizePhone } from "@/lib/jobs-app/phones";
 import { DeskNav } from "@/components/jobs/desk-nav";
-import { invoiceMoneySummary } from "@/lib/jobs-app/notion-money";
-import type { DocListRow } from "@/lib/jobs-app/doc-list";
 import { clearVisit, formatMelbourne, loadVisit } from "@/lib/jobs-app/visit";
 
 export function HomeScreen() {
@@ -30,11 +28,8 @@ export function HomeScreen() {
   const [jobs, setJobs] = useState<TodoJob[] | null>(null);
   const [jobsFailed, setJobsFailed] = useState(false);
   const [showAllWaiting, setShowAllWaiting] = useState(false);
-  const [money, setMoney] = useState<ReturnType<typeof invoiceMoneySummary> | null>(null);
-  const [moneyFailed, setMoneyFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const jobLoad = useRef<Promise<void> | null>(null);
-  const moneyLoad = useRef<Promise<void> | null>(null);
   const refreshSeq = useRef(0);
   const loadedOnce = useRef(false);
   const visit = ready && !gone ? loadVisit() : null;
@@ -71,46 +66,25 @@ export function HomeScreen() {
     try { await task; } finally { if (jobLoad.current === task) jobLoad.current = null; }
   }, []);
 
-  const loadMoney = useCallback(async () => {
-    if (moneyLoad.current) return moneyLoad.current;
-    const task = (async () => {
-      try {
-        const data = await postJobs<{ rows: DocListRow[]; remaining?: number }>("/jobs/api/docs", { kind: "invoice", business: "all" });
-        const summary = invoiceMoneySummary(data.rows);
-        setMoney(summary);
-        setMoneyFailed(false);
-        if (summary.missing > 0 && (data.remaining ?? 1) > 0) {
-          const filled = await postJobs<{ rows: DocListRow[] }>("/jobs/api/docs", { kind: "invoice", business: "all", fill: true });
-          setMoney(invoiceMoneySummary(filled.rows));
-        }
-      } catch {
-        setMoneyFailed(true);
-      }
-    })();
-    moneyLoad.current = task;
-    try { await task; } finally { if (moneyLoad.current === task) moneyLoad.current = null; }
-  }, []);
-
-  const refreshHome = useCallback(async (withMoney: boolean) => {
+  const refreshHome = useCallback(async () => {
     const seq = ++refreshSeq.current;
     setRefreshing(true);
     try {
-      await Promise.all([loadJobs(), withMoney ? loadMoney() : Promise.resolve()]);
+      await loadJobs();
     } finally {
       if (seq === refreshSeq.current) setRefreshing(false);
     }
-  }, [loadJobs, loadMoney]);
+  }, [loadJobs]);
 
   useEffect(() => {
     void loadJobs();
-    void loadMoney();
-  }, [loadJobs, loadMoney]);
+  }, [loadJobs]);
 
   useEffect(() => {
     const reload = (type: "visibilitychange" | "pageshow" | "focus", persisted = false) => {
       if (!loadedOnce.current) return;
       if (!jobsHomeShouldReload({ type, visibilityState: document.visibilityState, persisted })) return;
-      void refreshHome(false);
+      void refreshHome();
     };
     const onVisible = () => reload("visibilitychange");
     const onFocus = () => reload("focus");
@@ -177,17 +151,6 @@ export function HomeScreen() {
           <a href="/jobs/voucher" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center justify-center rounded-xl border border-neutral-300 text-sm font-semibold">Apply voucher</a>
         </div>
       </details>
-      {money === null && !moneyFailed ? <p className="text-sm text-slate-600">Loading money owed</p> : null}
-      {money ? (
-        <section className="rounded-2xl border border-black px-4 py-3 text-sm">
-          <p className="font-semibold">Money owed</p>
-          <p className="mt-1">Sent, unpaid {money.unpaid}</p>
-          <p>Overdue {money.overdue}</p>
-          {money.missing > 0 ? <p className="text-slate-600">{money.missing} unpaid invoice{money.missing === 1 ? "" : "s"} left out because the amount is missing.</p> : null}
-          {money.ranged > 0 ? <p className="text-slate-600">{money.ranged} unpaid invoice{money.ranged === 1 ? " has" : "s have"} a non-exact amount and is not included.</p> : null}
-        </section>
-      ) : null}
-      {moneyFailed ? <p role="alert" className="text-sm text-amber-800">{money ? "Money owed refresh incomplete. Last available figures shown." : "Money owed could not load. Refresh to retry."}</p> : null}
       <label className="mt-2 flex flex-col gap-2 text-base">
         Find a job
         <input
@@ -225,7 +188,7 @@ export function HomeScreen() {
             className="min-h-11 text-base font-semibold underline disabled:opacity-40"
             aria-busy={refreshing}
             disabled={refreshing}
-            onClick={() => void refreshHome(true)}
+            onClick={() => void refreshHome()}
           >
             {jobsHomeRefreshLabel(refreshing)}
           </button>

@@ -22,7 +22,7 @@ test("the jobs home Refresh button reloads live data and keeps the current list 
   const guard = readFileSync(new URL("../src/lib/jobs-app/guard.ts", import.meta.url), "utf8");
   assert.match(home, />To do</);
   assert.match(home, /jobsHomeRefreshLabel\(refreshing\)/);
-  assert.match(home, /refreshHome\(true\)/);
+  assert.match(home, /refreshHome\(\)/);
   assert.match(home, /Refreshing/);
   assert.match(home, /visibilitychange/);
   assert.match(home, /pageshow/);

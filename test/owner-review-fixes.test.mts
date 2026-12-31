@@ -34,14 +34,14 @@ test("money summary leaves missing amounts out of the totals", () => {
 });
 
 test("job headings and contact results are readable", () => {
-  assert.equal(readableJobHeading("10 Cumberland Av, Balwyn North", "Rear fence", "Jane_ 10 Cumberland Av, Balwyn North _Rear fence"), "10 Cumberland Av, Balwyn North · Rear fence");
-  assert.equal(readableJobHeading("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "Unit 2/17 Calvin Cr, Doncaster East · quote for failed items");
-  assert.equal(deskPanelWork("Unit 2/17 Calvin Cr, Doncaster East", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Jane_ Unit 2/17 Calvin Cr, Doncaster East _quote for failed items"), "");
-  assert.equal(deskPanelWork("12 Tap St", "Tap", "12 Tap St"), "Tap");
-  assert.equal(deskPanelWork("8 King St", "1. Tap\n2. Lock", "8 King St"), "");
-  assert.equal(readableJobHeading("8 King St", "1. Tap\n2. Lock", "8 King St").includes("Tap"), true);
-  assert.equal(readableJobHeading("8 King St", "1. Tap\n2. Lock", "8 King St").includes("Lock"), true);
-  assert.equal(deskPanelWork("12 Tap St", "Tap", "12 Tap St"), "Tap");
+  assert.equal(readableJobHeading("10 Example Avenue, Sampleville", "Rear fence", "Example Contact_ 10 Example Avenue, Sampleville _Rear fence"), "10 Example Avenue, Sampleville · Rear fence");
+  assert.equal(readableJobHeading("Unit 2/17 Fictional Crescent, Testville", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Example Contact_ Unit 2/17 Fictional Crescent, Testville _quote for failed items"), "Unit 2/17 Fictional Crescent, Testville · quote for failed items");
+  assert.equal(deskPanelWork("Unit 2/17 Fictional Crescent, Testville", "quote for failed items Created by ORO Jobs from a screenshot - please verify", "Example Contact_ Unit 2/17 Fictional Crescent, Testville _quote for failed items"), "");
+  assert.equal(deskPanelWork("12 Tap Example Street", "Tap", "12 Tap Example Street"), "Tap");
+  assert.equal(deskPanelWork("8 Fictional Street", "1. Tap\n2. Lock", "8 Fictional Street"), "");
+  assert.equal(readableJobHeading("8 Fictional Street", "1. Tap\n2. Lock", "8 Fictional Street").includes("Tap"), true);
+  assert.equal(readableJobHeading("8 Fictional Street", "1. Tap\n2. Lock", "8 Fictional Street").includes("Lock"), true);
+  assert.equal(deskPanelWork("12 Tap Example Street", "Tap", "12 Tap Example Street"), "Tap");
   assert.equal(contactsPreviewText({ outcome: "no-phone", duplicate: "email", duplicateWhere: "both" }), "No mobile, email already saved");
   assert.equal(contactsPreviewText({ outcome: "duplicate", duplicate: "both", duplicateWhere: "google" }), "Duplicate, same phone and email in Google");
 });
@@ -55,8 +55,9 @@ test("office pages share navigation and keep secondary actions available", () =>
   assert.match(nav, /Calendar/);
   assert.match(home, /More actions/);
   assert.match(home, />Call</);
-  assert.match(home, /Money owed/);
-  assert.match(home, /fill: true/);
+  assert.doesNotMatch(home, /Money owed|\/jobs\/api\/docs/i);
+  assert.match(docs, /invoiceMoneySummary\(rows\)/);
+  assert.match(docs, /fill: true/);
   const docsRoute = readFileSync(new URL("../src/app/jobs/api/docs/route.ts", import.meta.url), "utf8");
   const reader = readFileSync(new URL("../src/lib/jobs-app/doc-amount-read.ts", import.meta.url), "utf8");
   assert.match(docsRoute, /applyStoredDocumentAmounts/);
