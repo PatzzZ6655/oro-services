@@ -561,7 +561,7 @@ export async function setPlatformJobStatus(input: { query: Query; jobId: string;
     `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, status_raw, status_main, notion_created_at)
      VALUES ($1, $2, $3, $4, 'has_contact', $4, $5, $6::timestamptz)
      ON CONFLICT (notion_id) DO UPDATE SET status = EXCLUDED.status, status_raw = EXCLUDED.status_raw, status_main = EXCLUDED.status_main, ${keepJobCreatedAtSql}`,
-    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main, await createdAtForOwnJob(input.jobId)],
+    [input.jobId, input.business, input.title.slice(0, 200) || "TEST job", mapped.label, mapped.main, await createdAtForOwnJob(input.jobId, "", fetch, { query: input.query, business: input.business === "emoro" || input.business === "emporo" ? input.business : undefined })],
   );
   return before;
 }

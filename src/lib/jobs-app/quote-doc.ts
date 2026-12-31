@@ -26,6 +26,7 @@ export function quoteHookEnv(business: Business, pricing: "one" | "two"): string
 }
 
 export function quoteHookUrl(business: Business, pricing: "one" | "two"): string | null {
+  if (neonOnlyOn()) return null;
   const value = process.env[quoteHookEnv(business, pricing)]?.trim() ?? "";
   return value.startsWith("https://") ? value : null;
 }

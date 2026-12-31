@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
 import type { FeedbackBusiness } from "@/lib/platform/feedback/copy";
@@ -40,6 +41,11 @@ export async function planFollowUp(
 ): Promise<{ ok: true; plan: FollowPlan } | { ok: false; message: string }> {
   const reason = refused(branchId);
   if (reason || !query) return { ok: false, message: reason || "The test database is not connected." };
+  let verifiedCreatedAt: string | null | undefined;
+  if (neonOnlyOn()) {
+    try { verifiedCreatedAt = await createdAtForOwnJob(input.jobId, "", fetch, { query, business: input.business }); }
+    catch { return { ok: false, message: "The job identity could not be verified. No follow-up was planned." }; }
+  }
   await ensureFollowColumns(query);
   const found = await query<{ status: string | null; follow_email_state: string | null }>(
     `SELECT status, follow_email_state FROM platform.jobs WHERE notion_id = $1`,
@@ -51,7 +57,7 @@ export async function planFollowUp(
     await query(
       `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, keys_returned, rework, needs_follow_up, follow_email_state, address, notion_created_at)
        VALUES ($1, $2, $3, '', 'has_contact', false, false, true, $4, $5, $6::timestamptz)`,
-      [input.jobId, input.business, input.address.slice(0, 160) || "Job", state, input.address.slice(0, 160), await createdAtForOwnJob(input.jobId)],
+      [input.jobId, input.business, input.address.slice(0, 160) || "Job", state, input.address.slice(0, 160), verifiedCreatedAt !== undefined ? verifiedCreatedAt : await createdAtForOwnJob(input.jobId)],
     );
     return { ok: true, plan: state };
   }
@@ -63,7 +69,7 @@ export async function planFollowUp(
        address = CASE WHEN address IS NULL OR address = '' THEN $3 ELSE address END,
        notion_created_at = COALESCE(notion_created_at, $4::timestamptz)
      WHERE notion_id = $1`,
-    [input.jobId, state, input.address.slice(0, 160), await createdAtForOwnJob(input.jobId)],
+    [input.jobId, state, input.address.slice(0, 160), verifiedCreatedAt !== undefined ? verifiedCreatedAt : await createdAtForOwnJob(input.jobId)],
   );
   return { ok: true, plan: already ? "already" : state };
 }

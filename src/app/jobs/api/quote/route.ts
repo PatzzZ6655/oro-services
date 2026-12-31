@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import {openN2FinancialScope,readN2QuoteList} from "@/lib/platform/cutover/n2-financial-view";
 import {listFormalArchives} from "@/lib/platform/quotes/online/formal-pdf/archive-list";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
@@ -805,8 +806,9 @@ export async function POST(request: Request) {
     if (!quoteCreateEnabled()) {
       return jobsJson({ ok: false, error: "disabled", message: "Create is switched off. The quote draft stays on this screen." }, 503);
     }
-    const hook = quoteHookUrl(business, pricing);
-    if (!hook) {
+    const onlyNeon = neonOnlyOn();
+    const hook = onlyNeon ? null : quoteHookUrl(business, pricing);
+    if (!onlyNeon && !hook) {
       return jobsJson({ ok: false, error: "unconfigured", message: `Set ${quoteHookEnv(business, pricing)} to the existing quote button webhook. Make was not changed.` }, 503);
     }
     let pageId = "";
@@ -840,6 +842,17 @@ export async function POST(request: Request) {
           ...quoteLinks(choice.page),
           message: "This job already has a quote document. A new copy was not made.",
         });
+      }
+      // Decide the document provider before claiming a real number or writing a page.
+      // A native quote does not require a legacy Make URL.
+      let useNativeWord = false;
+      if (choice.action !== "fill" && process.env.PLATFORM_NATIVE_QUOTE_WORD === "1") {
+        const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
+        const phones = listed?.body.ok ? listed.body.contacts.map(contact => contact.phone) : [];
+        useNativeWord = (!onlyNeon || listed?.body.ok === true) && nativeQuoteWordAllowed(process.env, phones);
+      }
+      if (onlyNeon && choice.action !== "fill" && !useNativeWord) {
+        return jobsJson({ ok: false, mode: "quoteCreate", message: "The native quote document path is unavailable. Nothing was reserved or copied." }, 503);
       }
       const issueDate = melbourneDate(new Date());
       const addressee = quoteAddressee({ agency: job.customerName, tenant: customer, address: quoteAddress });
@@ -958,10 +971,7 @@ export async function POST(request: Request) {
           message: "Quote wording was written on the existing document.",
         });
       }
-      if (process.env.PLATFORM_NATIVE_QUOTE_WORD === "1") {
-        const listed = await smsJobContacts(business, jobId, fetch, true).catch(() => null);
-        const phones = listed?.body.ok ? listed.body.contacts.map((contact) => contact.phone) : [];
-        if (nativeQuoteWordAllowed(process.env, phones)) {
+      if (useNativeWord) {
           if (docId.trim()) {
             return jobsJson({
               ok: true,
@@ -1011,8 +1021,8 @@ export async function POST(request: Request) {
             ...quoteLinks({ pageId, quoteId, docId }),
             message: "Quote draft is ready.",
           });
-        }
       }
+      if (!hook) return kept("The native quote copy did not finish; legacy Make is retired.", { pageId, quoteId, docId });
       const posted = await fetch(hook, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },

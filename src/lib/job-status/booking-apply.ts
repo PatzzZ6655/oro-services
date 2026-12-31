@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
@@ -321,7 +322,7 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
 }
 
 /** Saves the visit and the Notion date for a real job. Status and email stay unchanged. */
-async function saveRealCalendarBooking(input: BookingWrite, phone: string): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
+async function saveRealCalendarBooking(input: BookingWrite, phone: string, verifiedCreatedAt?: string | null): Promise<{ ok: boolean; message: string; mailed: boolean; stamp: string; status: string }> {
   const jobId = input.jobId.trim();
   const quiet = { mailed: false, stamp: "", status: "" };
   let calendarUpdated = false;
@@ -370,7 +371,7 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string): Prom
     }
     calendarUpdated = true;
     const end = plan.payload.end;
-    const bookedCreatedAt = await createdAtForOwnJob(jobId);
+    const bookedCreatedAt = verifiedCreatedAt !== undefined ? verifiedCreatedAt : await createdAtForOwnJob(jobId);
     await rows(
       input.query,
       `INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, google_calendar_event_id, notion_created_at)
@@ -450,12 +451,14 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
   if (!jobId || (!dated && input.action !== "cancel")) return { ok: false, message: "Choose a date.", mailed: false, stamp: "", status: "" };
   const authority=await openN2Runtime(input.query);
   if(authority)await assertN2CalendarJob(authority,{jobId,business:input.business});
+  // Pre-read authoritative identity/date before an external calendar action.
+  const verifiedCreatedAt = neonOnlyOn() ? await createdAtForOwnJob(jobId, "", fetch, { query: input.query, business: input.business }) : undefined;
   const storedPhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]);
   const chasePhone = await rows<{ phone: string | null }>(input.query, `SELECT phone FROM platform.tenant_chases WHERE job_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [jobId]);
   const phone = [...storedPhone, ...chasePhone].map((row) => row.phone ?? "").find((value) => value.trim()) || input.phone;
   const gate = bookingConfirmAllowed(phone);
   if (!gate.allowed) {
-    if (realSwitchOn(process.env, "calendar") && calendarSyncEnabled()) return saveRealCalendarBooking(input, phone);
+    if (realSwitchOn(process.env, "calendar") && calendarSyncEnabled()) return saveRealCalendarBooking(input, phone, verifiedCreatedAt);
     if (input.action === "cancel" || !calendarSyncRealJobs() || !calendarSyncEnabled()) {
       return { ok: false, message: gate.note, mailed: false, stamp: "", status: "" };
     }
@@ -554,7 +557,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
   const first = next[0];
   const scheduled = first ? stamp(first.date, first.time) : "";
   const title = address || "Untitled job";
-  const visitCreatedAt = await createdAtForOwnJob(jobId);
+  const visitCreatedAt = verifiedCreatedAt !== undefined ? verifiedCreatedAt : await createdAtForOwnJob(jobId);
   await rows(input.query, `
     INSERT INTO platform.jobs (notion_id, business, title, status, contact_state, scheduled_at, address, notion_created_at)
     VALUES ($1, $2, $3, $4, 'has_contact', $5, $6, $7::timestamptz)

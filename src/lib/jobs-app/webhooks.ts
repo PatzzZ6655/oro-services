@@ -1,3 +1,4 @@
+import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { introBodyToHtml, introCcPayload } from "@/lib/jobs-app/intro-email";
 import { normalisePropertyAddress } from "@/lib/jobs-app/job-place";
 import { jobPropertyAddress } from "@/lib/jobs-app/property-address";
@@ -58,6 +59,8 @@ function httpUrl(name: string): string | null {
 }
 
 function makeConfig(): { secret: string; today: string; depart: string; leave: string; newJob: string } | null {
+  // A stale webhook must never be called after the authoritative source switch.
+  if (neonOnlyOn()) return null;
   const secret = trimmedEnv("MAKE_SHORTCUTS_SECRET");
   const today = httpUrl("MAKE_JOBS_TODAY_URL");
   const depart = httpUrl("MAKE_DEPART_URL");
@@ -68,7 +71,7 @@ function makeConfig(): { secret: string; today: string; depart: string; leave: s
 }
 
 function unconfigured(): JobsResult<never> {
-  return { status: 503, body: { ok: false, error: "unconfigured", message: "The server is not set up yet." } };
+  return { status: 503, body: { ok: false, error: "unconfigured", message: neonOnlyOn() ? "The legacy Make route is retired. Use the current workflow." : "The server is not set up yet." } };
 }
 
 function upstream(): JobsResult<never> {

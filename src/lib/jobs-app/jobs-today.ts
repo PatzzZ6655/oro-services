@@ -10,7 +10,7 @@ import { realSwitchOn } from "@/lib/platform/real-switch";
 import { isTestJob } from "@/lib/platform/test-job";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
-import { neonPrimaryOn } from "@/lib/platform/cutover/flags";
+import { neonOnlyOn, neonPrimaryOn } from "@/lib/platform/cutover/flags";
 import { mergeTodayRowsByCutoff } from "@/lib/platform/cutover/source";
 import { SQL_JOB_EXCLUDE_STAGE2C_J } from "@/lib/platform/invoices/synthetic-isolation";
 
@@ -237,6 +237,7 @@ export async function listNativeJobsToday(
 ): Promise<{ status: number; body: TodayList | JobsError }> {
   const today = melbourneToday(now);
   try{const n2=await openN2AggregateRuntime();if(n2)return {status:200,body:await n2TodayFromAuthority(n2,now,testOnly)}}catch{return {status:503,body:{ok:false,error:"upstream",message:"Today’s job data could not be verified."}}}
+  if (neonOnlyOn()) return {status:503,body:{ok:false,error:"upstream",message:"Today’s authoritative job data is unavailable."}};
   const opened = await openBillingQuery();
   let rows: TodayRow[] = [];
   let copyFailed = !opened;
@@ -278,6 +279,7 @@ export async function listJobsToday(
   } = {},
 ): Promise<{ status: number; body: TodayList | JobsError }> {
   try{const n2=await openN2AggregateRuntime();if(n2)return {status:200,body:await n2TodayFromAuthority(n2,now,false)}}catch{return {status:503,body:{ok:false,error:"upstream",message:"Today’s job data could not be verified."}}}
+  if (neonOnlyOn()) return {status:503,body:{ok:false,error:"upstream",message:"Today’s authoritative job data is unavailable."}};
   const includeReal = load.includeReal === true || realSwitchOn(process.env, "jobsToday");
   if (includeReal) {
     const [native, make] = await Promise.all([
