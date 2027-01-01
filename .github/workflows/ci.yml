@@ -36,6 +36,7 @@ jobs:
           test "$identity" = 'oro_a2_test|127.0.0.1|none'
       - run: npm ci
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: python3 test/site-health-offline.py
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build

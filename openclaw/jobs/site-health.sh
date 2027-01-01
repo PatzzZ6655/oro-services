@@ -1,88 +1,72 @@
 #!/bin/bash
-# LUM-59 dual-write wrapper. Inner script is unchanged; Slack still gets stdout.
-if [ "${ORO_TG_INNER:-0}" != "1" ]; then
-  out=$(ORO_TG_INNER=1 /bin/bash "$0" "$@")
-  code=$?
-  printf '%s\n' "$out"
-  printf '%s\n' "$out" | python3 /home/ubuntu/.openclaw/jobs/telegram_dual_write.py --category jobs || true
-  exit "$code"
-fi
-# Check public sites; print a message only on failure or recovery.
-# If nothing changed (or first success), print only NO_REPLY so OpenClaw stays silent.
-set -u
+# Public site health checks: send only on state changes or hourly for a persistent outage.
+# Advance state only after Telegram acknowledges delivery. Gateway delivery is disabled.
+set -euo pipefail
 STATE_FILE="${OPENCLAW_SITE_HEALTH_STATE:-$HOME/.openclaw/state/site-health.json}"
 mkdir -p "$(dirname "$STATE_FILE")"
-
-check_url() {
-  local url="$1"
-  local code body_err
-  code="$(curl -sS -L --max-time 25 --retry 1 -o /dev/null -w "%{http_code}" "$url" 2>/tmp/site-health-curl.err || true)"
-  if [[ -z "$code" || "$code" == "000" ]]; then
-    body_err="$(tr '\n' ' ' </tmp/site-health-curl.err 2>/dev/null | cut -c1-160)"
-    printf 'FAIL %s\n' "${body_err:-connection failed}"
-    return 1
-  fi
-  if [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
-    printf 'OK %s\n' "$code"
-    return 0
-  fi
-  printf 'FAIL HTTP %s\n' "$code"
-  return 1
-}
-
-now="$(TZ=Australia/Melbourne date '+%Y-%m-%d %H:%M %Z')"
+exec 9>"$STATE_FILE.lock"
+if ! flock -n 9; then
+  printf 'NO_REPLY\n'
+  exit 0
+fi
+stage=$(mktemp "$STATE_FILE.XXXXXX")
+trap 'rm -f "$stage"' EXIT
 urls=("https://tape.orosvc.com/login" "https://www.orosvc.com")
-declare -A results
-declare -A okmap
-fail=0
+declare -a results=() failures=()
 for url in "${urls[@]}"; do
-  res="$(check_url "$url")"
-  results["$url"]="$res"
-  if [[ "$res" == OK* ]]; then
-    okmap["$url"]="ok"
+  code="$(curl -sS -L --max-time 25 --retry 1 -o /dev/null -w "%{http_code}" "$url" 2>/dev/null || true)"
+  if [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
+    results+=("$url: HTTP $code")
   else
-    okmap["$url"]="fail"
-    fail=1
+    results+=("$url: HTTP ${code:-000}")
+    failures+=("$url: ${code:-000}")
   fi
 done
-
-prev_fail="unknown"
-if [[ -f "$STATE_FILE" ]]; then
-  prev_fail="$(python3 - "$STATE_FILE" <<'PY'
-import json,sys
+signature=$(printf '%s\n' "${failures[@]-}" | sha256sum | cut -d ' ' -f1)
+now_epoch=$(date +%s)
+fail=0
+if (( ${#failures[@]} > 0 )); then fail=1; fi
+decision=$(python3 - "$STATE_FILE" "$stage" "$fail" "$signature" "$now_epoch" <<'PY'
+import json, sys
 from pathlib import Path
-p=Path(sys.argv[1])
+old, staged = map(Path, sys.argv[1:3])
+failed = sys.argv[3] == "1"
+signature = sys.argv[4]
+now = int(sys.argv[5])
 try:
-    d=json.loads(p.read_text())
-    print("yes" if d.get("fail") else "no")
-except Exception:
-    print("unknown")
+    prev = json.loads(old.read_text())
+    if not isinstance(prev, dict):
+        prev = {}
+except (OSError, ValueError):
+    prev = {}
+last = prev.get("last_notice")
+recent = isinstance(last, int) and 0 <= now - last < 3600
+if failed:
+    decision = "failure" if not prev.get("fail") or prev.get("signature") != signature or not recent else "quiet"
+elif prev.get("fail"):
+    decision = "recovery"
+else:
+    decision = "quiet"
+next_state = {"fail": failed, "signature": signature, "last_notice": now if decision != "quiet" else last}
+staged.write_text(json.dumps(next_state, indent=2) + "\n")
+print(decision)
 PY
-)"
-fi
-
-python3 - "$STATE_FILE" "$fail" <<'PY'
-import json,sys
-from pathlib import Path
-Path(sys.argv[1]).write_text(json.dumps({"fail": sys.argv[2]=="1"}, indent=2)+"\n")
-PY
-
-if [[ "$fail" -eq 1 ]]; then
-  echo "网站体检失败（$now）"
-  for url in "${urls[@]}"; do
-    echo "- ${url}: ${results[$url]}"
-  done
-  echo "恢复后会再通知一次。"
+)
+if [[ "$decision" == "quiet" ]]; then
+  mv -f "$stage" "$STATE_FILE"
+  printf 'NO_REPLY\n'
   exit 0
 fi
-
-if [[ "$prev_fail" == "yes" ]]; then
-  echo "网站已恢复（$now）。"
-  for url in "${urls[@]}"; do
-    echo "- ${url}: ${results[$url]}"
-  done
-  exit 0
+now="$(TZ=Australia/Melbourne date '+%Y-%m-%d %H:%M %Z')"
+if [[ "$decision" == "failure" ]]; then
+  heading="网站体检失败（$now）"
+  ending="恢复后会再通知一次；持续故障每小时提醒。"
+else
+  heading="网站已恢复（$now）。"
+  ending=""
 fi
-
-echo "NO_REPLY"
-exit 0
+out=$(printf '%s\n' "$heading"; printf -- '- %s\n' "${results[@]}"; if [[ -n "$ending" ]]; then printf '%s\n' "$ending"; fi)
+printf '%s\n' "$out"
+# Do not suppress failures or advance successful-delivery state if delivery failed.
+printf '%s\n' "$out" | python3 /home/ubuntu/.openclaw/jobs/telegram_dual_write.py --category jobs --kind site_health --loud
+mv -f "$stage" "$STATE_FILE"
