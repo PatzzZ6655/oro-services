@@ -1,0 +1,194 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { catalogueAsOf,initialServiceVersions,priceLibrarySelection,publicServiceRates,searchServices,validateQuantity,type PriceSelection,type ServiceVersion } from "../src/lib/platform/service-catalogue/library";
+import { formatInvoiceNarrative,parseInvoiceNarrative } from "../src/lib/jobs-app/invoice-narrative";
+
+const base:PriceSelection={orgId:"oro",billingEntity:"emoro",asOf:"2027-01-01",attendances:[],items:[],custom:[]};
+const basin="emp-plumb-unclog-waste-basin",leak="emp-plumb-initial-leak-investigation",handy="emb-handy-general-labour";
+
+test("catalogue separates priced entries and quote-required work, no cross-org search",()=>{
+ const active=catalogueAsOf(initialServiceVersions,"oro",base.asOf);
+ assert.equal(active.length,18);
+ assert.equal(searchServices(active,"fence").find(r=>r.serviceId==="emb-fence-gate")?.rate.kind,"quote_required");
+ assert.equal(publicServiceRates(active).length,6);
+ assert.equal(catalogueAsOf(initialServiceVersions,"another-org",base.asOf).length,0);
+});
+
+test("multiple visits and trades use separate minimum, same visit discount and materials",()=>{
+ const r=priceLibrarySelection({...base,attendances:[{attendanceId:"visit-a",serviceIds:[basin,leak,handy],plumbingMinutes:90,handymanMinutes:60,materialsCostExGstCents:2000},{attendanceId:"visit-b",serviceIds:[leak],plumbingMinutes:30}]});
+ assert.equal(r.subtotalExGstCents,64600); // 360 + 80 + 26 + 180
+ assert.equal(r.gstCents,6460);
+ assert.equal(r.totalIncGstCents,71060);
+ assert.equal(r.lines.filter(l=>l.attendanceId==="visit-a"&&l.amountExGstCents<0).length,1);
+ assert.equal(r.lines.find(l=>l.label==="Materials")?.amountExGstCents,2600);
+ assert.equal(r.selectedVersions.length,3);
+});
+
+test("quantity billable only for an approved unit price; custom requires reason",()=>{
+ const fixture:ServiceVersion={orgId:"oro",serviceId:"fixture-demo",version:1,effectiveFrom:"2027-01-01",name:"Synthetic test item",aliases:[],catalogueBrand:"emoro",trade:"handyman",active:true,public:false,source:"test only",rate:{kind:"quantity",unit:"linear_metre",rateExGstCents:1234,gstApplicable:true}};
+ const r=priceLibrarySelection({...base,items:[{serviceId:fixture.serviceId,quantity:"2.5"}],custom:[{description:"Synthetic custom",unit:"fixed",quantity:"1",rateExGstCents:1000,gstApplicable:true,reason:"Test fixture"}]},[...initialServiceVersions,fixture]);
+ assert.equal(r.subtotalExGstCents,4085);assert.equal(r.gstCents,409);
+ assert.throws(()=>validateQuantity("1.5","each"));assert.throws(()=>validateQuantity("0","linear_metre"));assert.throws(()=>validateQuantity("2","fixed"));
+ assert.throws(()=>priceLibrarySelection({...base,items:[{serviceId:"emb-fence-gate",quantity:"10"}]}));
+ assert.throws(()=>priceLibrarySelection({...base,custom:[{description:"unknown",unit:"fixed",quantity:"1",rateExGstCents:1000,gstApplicable:true,reason:""}]}));
+});
+
+test("retirement blocks old version and issued snapshot cannot change with new rate",()=>{
+ const first=initialServiceVersions.find(r=>r.serviceId===handy)!;
+ const input={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60}]};
+ const saved=priceLibrarySelection(input);
+ const latest={...first,version:2,effectiveFrom:"2027-01-01",active:false};
+ assert.throws(()=>priceLibrarySelection(input,[...initialServiceVersions,latest]));
+ assert.equal(saved.totalIncGstCents,8800);assert.equal(saved.selectedVersions[0]!.version,1);
+});
+
+test("rejects duplicate visits, duplicate service, zero or missing minutes, and indicative fee",()=>{
+ for(const entries of [
+  [{attendanceId:"a",serviceIds:[handy],handymanMinutes:60},{attendanceId:"a",serviceIds:[handy],handymanMinutes:60}],
+  [{attendanceId:"a",serviceIds:[handy,handy],handymanMinutes:60}],
+  [{attendanceId:"a",serviceIds:[handy],handymanMinutes:0}],
+  [{attendanceId:"a",serviceIds:[handy]}],
+  [{attendanceId:"a",serviceIds:["emp-partner-specialist-leak-detection"]}],
+ ])assert.throws(()=>priceLibrarySelection({...base,attendances:entries}));
+});
+
+test("single narrative block has three headings and never silently accepts malformed content",()=>{
+ const original={primaryObjective:"Restore operation.",tasks:[{label:"Repair",text:"Replaced fitting.\nTested on site."}],recommendation:"Monitor.",recommendationOn:true};
+ const formatted=formatInvoiceNarrative(original);
+ const parsed=parseInvoiceNarrative(formatted);
+ assert.ok(parsed.ok);
+ if(parsed.ok){assert.equal(parsed.value.primaryObjective,original.primaryObjective);assert.equal(parsed.value.tasks[0]!.text,"Repair: Replaced fitting.\nTested on site.");assert.equal(parsed.value.recommendation,original.recommendation);}
+ assert.equal(parseInvoiceNarrative("Project Scope:\nWork Completed:\nRecommendations:").ok,false);
+ assert.equal(parseInvoiceNarrative("Project Scope:\nScope\nProject Scope:\nWork Completed:\nRecommendations:").ok,false);
+ assert.equal(parseInvoiceNarrative("extra\n"+formatted).ok,false);
+});
+
+import { validatedVersion,loadLibraryVersions,appendApprovedVersion } from "../src/lib/platform/service-catalogue/library-store";
+import type { Query } from "../src/lib/jobs/queries";
+import { reportToEditableDraft } from "../src/lib/platform/reports/plumbing/document-draft";
+import type { PlumbingReportDraft } from "../src/lib/platform/reports/plumbing/types";
+
+test("catalogue storage refuses invalid rate identity, anonymous publish and empty enabled reads",async()=>{
+ const row={...initialServiceVersions.find(r=>r.serviceId===handy)!,approvedBy:"fixture-user",approvalRef:"fixture-approval"};
+ assert.equal(validatedVersion(row).serviceId,handy);
+ assert.throws(()=>validatedVersion({...row,approvedBy:""}));
+ assert.throws(()=>validatedVersion({...row,rate:{kind:"quote_required"}}));
+ const queries:unknown[]=[];
+ const query=(async(sql:string,params?:unknown[])=>{queries.push([sql,params]);return [{version:1}];}) as Query;
+ await appendApprovedVersion(query,"oro",row);
+ assert.equal(queries.length,1);
+ await assert.rejects(appendApprovedVersion(query,"other",row));assert.equal(queries.length,1);
+ const empty=(async()=>[]) as Query;
+ await assert.rejects(loadLibraryVersions(empty,"oro","2027-01-01"));
+});
+
+test("report import preserves source and separates completed work from proposed repairs",()=>{
+ const report={orgId:"oro",billingEntity:"emoro",jobId:"fixture-job",inspectionDate:"2027-01-01",status:"draft",workCompleted:"Tightened gate hinge.",recommendations:"Replace damaged fence later.",locationDetails:[{id:"issue-1",level:"Outside",area:"Rear",element:"Fence",observation:"Panel leaning",result:"issue_noted"},{id:"done-1",level:"Outside",area:"Rear",element:"Gate",observation:"Loose hinge",result:"rectified"}]} as unknown as PlumbingReportDraft;
+ const source={orgId:"oro",business:"emoro" as const,jobId:"fixture-job",attendanceDate:"2027-01-01",revision:2};
+ const invoice=reportToEditableDraft({source,report,kind:"invoice"});
+ assert.equal(invoice.kind,"invoice");if(invoice.kind==="invoice"){assert.match(invoice.wording,/Tightened gate hinge/);assert.doesNotMatch(invoice.wording,/Replace damaged fence/);}
+ const quote=reportToEditableDraft({source,report,kind:"quote",selectedIssueIds:["issue-1"],includeRecommendations:true});
+ assert.equal(quote.kind,"quote");if(quote.kind==="quote"){assert.match(quote.scope,/Panel leaning/);assert.doesNotMatch(quote.scope,/Tightened gate hinge/);}
+ assert.throws(()=>reportToEditableDraft({source,report,kind:"quote",selectedIssueIds:["done-1"]}));
+ assert.throws(()=>reportToEditableDraft({source:{...source,business:"emporo"},report,kind:"invoice"}));
+ assert.equal(report.workCompleted,"Tightened gate hinge.");
+});
+
+import { invoiceAmountTableRows } from "../src/lib/platform/service-catalogue/library";
+test("manual example is reconstructed as four calculated lines and exact GST total",()=>{
+ const r=priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[basin,leak],plumbingMinutes:90}]});
+ const table=invoiceAmountTableRows(r);
+ assert.deepEqual(table.map(row=>row.amount),["$300.00","$180.00","$60.00","-$180.00","$360.00","$36.00","$396.00"]);
+ assert.match(table[2]!.description,/30 mins/);
+ assert.match(table[3]!.description,/Same-Visit Combined Work Discount/);
+ assert.equal(JSON.stringify(table).includes("fixture"),false);
+});
+
+import { planCatalogueAmountRows,planCatalogueAmountValues,assertCatalogueAmountTable } from "../src/lib/platform/invoices/catalogue-amount-table";
+function fixtureDoc(values:string[][]){
+ let i=20;
+ return {revisionId:"fixture-revision",body:{content:[{startIndex:10,table:{tableRows:values.map(row=>({tableCells:row.map(value=>{const content=value+"\n";const startIndex=i;i+=content.length;const endIndex=i;i+=3;return {content:[{startIndex,endIndex,paragraph:{elements:[{textRun:{content}}]}}]};})}))}}]}};
+}
+test("copied General amount table plans exact row expansion, rejects drift, verifies final amounts",()=>{
+ const r=priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[basin,leak],plumbingMinutes:90}]});
+ const skeleton=[["Description","Amount (AUD)"],["Labour","$ {{labour_amount}}"],["Subtotal (excl. GST):","$ subtotal_ex_gst"],["GST (10%):","$ gst_amount"],["TOTAL (incl. GST) — AMOUNT DUE:","$ total_inc_gst"]];
+ const rows=planCatalogueAmountRows(fixtureDoc(skeleton),r);assert.equal(rows.requests.length,3);
+ assert.throws(()=>planCatalogueAmountRows(fixtureDoc([...skeleton,["Unexpected","$0"]]),r));
+ const grown=[...skeleton.slice(0,2),["",""],["",""],["",""],...skeleton.slice(2)];
+ const edit=planCatalogueAmountValues(fixtureDoc(grown),r);assert.ok(edit.requests.length>0);assert.equal(edit.revisionId,"fixture-revision");
+ assert.throws(()=>planCatalogueAmountValues(fixtureDoc(skeleton),r));
+ const completed=[skeleton[0]!,...invoiceAmountTableRows(r).map(row=>[row.description,row.amount])];assert.doesNotThrow(()=>assertCatalogueAmountTable(fixtureDoc(completed),r));
+ completed[completed.length-1]![1]="$999";assert.throws(()=>assertCatalogueAmountTable(fixtureDoc(completed),r));
+});
+
+import { reviewLibraryPrice,requireReviewedLibraryPrice } from "../src/lib/platform/service-catalogue/library-review";
+test("server recomputes exact review ignoring client totals and refuses changed scope or rate",()=>{
+ const identity={orgId:"oro",business:"emoro" as const,jobId:"fixture",documentKind:"general_invoice" as const,asOf:base.asOf};
+ const input={...base,attendances:[{attendanceId:"a",serviceIds:[basin,leak],plumbingMinutes:90}],totalIncGstCents:1};
+ const review=reviewLibraryPrice(identity,input,initialServiceVersions);
+ assert.equal(review.snapshot.totalIncGstCents,39600);
+ assert.equal(requireReviewedLibraryPrice(identity,input,initialServiceVersions,review.reviewHash).totalIncGstCents,39600);
+ assert.throws(()=>requireReviewedLibraryPrice({...identity,jobId:"other"},input,initialServiceVersions,review.reviewHash));
+ assert.throws(()=>requireReviewedLibraryPrice(identity,{...input,attendances:[{...input.attendances[0]!,plumbingMinutes:105}]},initialServiceVersions,review.reviewHash));
+ assert.throws(()=>reviewLibraryPrice(identity,{...input,billingEntity:"emporo"},initialServiceVersions));
+});
+
+import { fillReviewedCatalogueTable } from "../src/lib/platform/invoices/catalogue-amount-table";
+test("draft-table orchestration verifies identity and readback before allowing registration",async()=>{
+ const snapshot=priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[basin,leak],plumbingMinutes:90}]});
+ const skeleton=[["Description","Amount (AUD)"],["Labour","$ {{labour_amount}}"],["Subtotal (excl. GST):","$ subtotal_ex_gst"],["GST (10%):","$ gst_amount"],["TOTAL (incl. GST) — AMOUNT DUE:","$ total_inc_gst"]];
+ const grown=[...skeleton.slice(0,2),["",""],["",""],["",""],...skeleton.slice(2)];
+ const filled=[skeleton[0]!,...invoiceAmountTableRows(snapshot).map(row=>[row.description,row.amount])];
+ const docs=[fixtureDoc(skeleton),fixtureDoc(grown),fixtureDoc(filled)];let writes=0,checks=0;
+ await fillReviewedCatalogueTable({snapshot,readDraft:async()=>docs.shift(),writeDraft:async(requests,revision)=>{assert.ok(requests.length);assert.equal(revision,"fixture-revision");writes++;},verifyDraftIdentity:()=>{checks++;}});
+ assert.equal(writes,2);assert.equal(checks,3);
+ const bad=[fixtureDoc(skeleton),fixtureDoc(grown),fixtureDoc(skeleton)];
+ await assert.rejects(fillReviewedCatalogueTable({snapshot,readDraft:async()=>bad.shift(),writeDraft:async()=>{},verifyDraftIdentity:()=>{}}));
+});
+
+import { prepareCatalogueDocument,executePreparedCatalogueDraft,priorCatalogueDocuments } from "../src/lib/platform/service-catalogue/document-preflight";
+test("document preflight forbids existing/staged/different reviewed prices; no reserve before template verification",async()=>{
+ const identity={orgId:"oro",business:"emoro" as const,jobId:"a".repeat(32),documentKind:"general_invoice" as const,asOf:base.asOf};
+ const selection={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60}]};
+ const reviewed=reviewLibraryPrice(identity,selection,initialServiceVersions);
+ const input={identity,selection,reviewHash:reviewed.reviewHash,invoiceType:"general"};
+ const prior={quotes:0,invoices:0,other:0};
+ const plan=prepareCatalogueDocument(input,initialServiceVersions,prior);
+ assert.equal(plan.snapshot.totalIncGstCents,8800);
+ assert.throws(()=>prepareCatalogueDocument({...input,invoiceType:"stage1"},initialServiceVersions,prior));
+ assert.throws(()=>prepareCatalogueDocument(input,initialServiceVersions,{...prior,quotes:1}));
+ assert.throws(()=>prepareCatalogueDocument({...input,existingDocId:"fixture"},initialServiceVersions,prior));
+ assert.throws(()=>prepareCatalogueDocument({...input,reviewHash:"wrong"},initialServiceVersions,prior));
+ let steps:string[]=[];
+ const deps={plan,verifyTemplate:async()=>{steps.push("template");},reserve:async()=>{steps.push("reserve");return {number:"EMB_INV_0001",reservationId:"fixture"};},copyAndFill:async()=>{steps.push("copy");return {docId:"fixture-doc-id",verifiedTable:true};},register:async()=>{steps.push("register");}};
+ assert.deepEqual(await executePreparedCatalogueDraft(deps),{number:"EMB_INV_0001",docId:"fixture-doc-id"});
+ assert.deepEqual(steps,["template","reserve","copy","register"]);
+ steps=[];await assert.rejects(executePreparedCatalogueDraft({...deps,verifyTemplate:async()=>{throw Error("mismatch");}}));assert.deepEqual(steps,[]);
+ steps=[];await assert.rejects(executePreparedCatalogueDraft({...deps,copyAndFill:async()=>{steps.push("copy");return {docId:"fixture-doc-id",verifiedTable:false};}}));assert.deepEqual(steps,["template","reserve","copy"]);
+ await assert.rejects(priorCatalogueDocuments((async()=>{throw Error("unavailable")}) as Query,identity.jobId));
+});
+
+import { buildCatalogueQuoteSnapshot } from "../src/lib/platform/quotes/online/catalogue-snapshot";
+import { parseFrozenQuoteSnapshot } from "../src/lib/platform/quotes/online/snapshot";
+test("quote projection preserves verified totals/discount and excludes internal custom reason, versions and material cost",()=>{
+ const identity={orgId:"oro",business:"emoro" as const,jobId:"fixture",documentKind:"quote" as const,asOf:base.asOf};
+ const selection={...base,attendances:[{attendanceId:"fixture-a",serviceIds:[basin,leak],plumbingMinutes:90,materialsCostExGstCents:2000}],custom:[{description:"Fixture extra",unit:"fixed" as const,quantity:"1",rateExGstCents:1000,gstApplicable:true,reason:"internal only"}]};
+ const review=reviewLibraryPrice(identity,selection,initialServiceVersions);
+ const plan=prepareCatalogueDocument({identity,selection,reviewHash:review.reviewHash,quotePricing:"one"},initialServiceVersions,{quotes:0,invoices:0,other:0});
+ const snapshot=buildCatalogueQuoteSnapshot({plan,quoteNumber:"EMB_Q_0001",customerName:"Fictional customer",address:"Fictional address",recipientName:"Fixture",recipientEmail:"fixture@example.invalid",scopeItems:["Fixture scope"],expiresAt:"2027-01-14T00:00:00Z"});
+ assert.equal(snapshot.totalIncGstCents,43560);
+ assert.ok(snapshot.lineItems.some(l=>l.amountExGstCents===-18000));
+ assert.ok(parseFrozenQuoteSnapshot(snapshot));
+ const body=JSON.stringify(snapshot);assert.doesNotMatch(body,/internal only|materialsCostExGstCents|selectedVersions|fixture-a/);
+});
+
+import { buildVersionedPriceListView } from "../src/lib/platform/service-catalogue/versioned-price-list";
+test("customer price list projection is generated from current approved library versions only",()=>{
+ const view=buildVersionedPriceListView(initialServiceVersions,"oro","2027-01-01");
+ assert.equal(view.businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,6);
+ const s=JSON.stringify(view);
+ assert.doesNotMatch(s,/emb-fence-gate|source_ref|Historical service category|approvedBy/);
+ const baseRow=initialServiceVersions.find(r=>r.serviceId===handy)!;
+ const retired={...baseRow,version:2,effectiveFrom:"2027-01-01",active:false,public:false};
+ assert.equal(buildVersionedPriceListView([...initialServiceVersions,retired],"oro","2027-01-01").businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,5);
+});

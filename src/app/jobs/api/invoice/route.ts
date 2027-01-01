@@ -971,6 +971,7 @@ export async function POST(request: Request) {
     }
   }
   if (mode === "invoiceCreate") {
+    if(input.cataloguePricing!==undefined)return jobsJson({ok:false,message:"Reviewed service-library prices cannot yet be issued through this route. No number was reserved or document copied."},409);
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
     const creatingTest = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
     if (!creatingTest && a10Enabled()) {

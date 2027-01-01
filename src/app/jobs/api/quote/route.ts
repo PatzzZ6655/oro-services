@@ -804,6 +804,7 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteSimple") {
+    if(input.cataloguePricing!==undefined)return jobsJson({ok:false,message:"Reviewed service-library prices cannot yet be issued through this route. Nothing was saved."},409);
     if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
       return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "An email quote record is only saved for a TEST job. Nothing was sent." }, 403);
     }
@@ -844,6 +845,7 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteCreate") {
+    if(input.cataloguePricing!==undefined)return jobsJson({ok:false,message:"Reviewed service-library prices cannot yet be issued through this route. No number was reserved or document copied."},409);
     if (!quoteCreateEnabled()) {
       return jobsJson({ ok: false, error: "disabled", message: "Create is switched off. The quote draft stays on this screen." }, 503);
     }
