@@ -21,7 +21,8 @@ import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platf
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { manualFormalQuoteFields, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
 import { actionHint } from "@/lib/job-action-hints";
-import type {PriceSelection} from "@/lib/platform/service-catalogue/library";
+import { DocumentWorkspace, DocumentDraftPreview, DocumentFileReview } from "./document-workspace";
+import type {PriceSelection,PriceSnapshot} from "@/lib/platform/service-catalogue/library";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Kind = "rough" | "inspection";
@@ -59,6 +60,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   const [description, setDescription] = useState("");
   const [catalogueReview,setCatalogueReview]=useState<{selection:PriceSelection;reviewHash:string}|null>(null);
   const [catalogueDraft,setCatalogueDraft]=useState(false);
+  const [previewPrice,setPreviewPrice]=useState<PriceSnapshot|null>(null);
   const [sections, setSections] = useState<QuoteSections>(empty);
   const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -490,7 +492,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           </section>:null);
 
   return (
-    <Screen title="Quote" back={<a href={`/jobs/job/${jobId}?business=${business}`} target="_blank" rel="noopener noreferrer" className="min-h-11 text-base font-semibold underline">Job</a>}>
+    <Screen title="Quote" wide back={<a href={`/jobs/job/${jobId}?business=${business}`} target="_blank" rel="noopener noreferrer" className="min-h-11 text-base font-semibold underline">Job</a>}>
       {busy ? <Spinner label={busy} /> : null}
       {error ? (
         <Alert>
@@ -512,6 +514,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
       ) : null}
       {step==="ask"&&!busy&&fencePreview?<FenceInvoicePreview jobId={jobId} clientName={customer} address={address} documentKind="quote" onBack={()=>setFencePreview(false)}/>:null}
       {step === "ask" && !busy && !fencePreview ? (
+        <DocumentWorkspace preview={<DocumentDraftPreview business={business} kind="Quote" address={address||title} customer={customer} wording={description} price={pricing==="one"?previewPrice:null} manualTotal={pricing==="one"&&amountsReady("one",{one:totalEx,a:"",b:""})?bricksInclusiveAmount(totalEx):undefined}/>}>
         <div className="flex flex-col gap-3">
           <p className="text-base">{title || address}</p>
           {business==="emoro"&&testQuote&&process.env.NEXT_PUBLIC_ORO_FENCE_INVOICE_CANDIDATE==="1"?<JobsButton type="button" variant="outline" onClick={()=>setFencePreview(true)}>Shared boundary fence (TEST preview)</JobsButton>:null}
@@ -519,9 +522,9 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             Description
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
           </label>
-          <ReportDocumentImport business={business} jobId={jobId} kind="quote" onUse={value=>{if(value.kind==="quote"){setDescription(value.scope);setCatalogueReview(null);}}}/>
+          <ReportDocumentImport business={business} jobId={jobId} kind="quote" onUse={value=>{if(value.kind==="quote"){setDescription(value.scope);setCatalogueReview(null);setPreviewPrice(null);}}}/>
           <PriceHintLine business={business} text={`${description} ${brief}`} />
-          <ServicePricingWorkflow business={business} jobId={jobId} documentKind="quote" onVerified={setCatalogueReview} onInvalidate={()=>setCatalogueReview(null)}/>
+          <ServicePricingWorkflow business={business} jobId={jobId} documentKind="quote" onVerified={setCatalogueReview} onInvalidate={()=>setCatalogueReview(null)} onSnapshot={setPreviewPrice}/>
           {catalogueReview&&pricing==="one"?<JobsButton type="button" disabled={!createEnabled||!description.trim()} onClick={()=>void createFormalFromCatalogue()}>Create quote from reviewed prices</JobsButton>:null}
           <div className="grid grid-cols-2 gap-2">
             <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
@@ -552,8 +555,10 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           <JobsButton type="button" variant="outline" onClick={() => void searchPm()}>Search PM email</JobsButton>
           </details>
         </div>
+        </DocumentWorkspace>
       ) : null}
       {step === "edit" && !busy ? (
+        <DocumentWorkspace preview={<DocumentDraftPreview business={business} kind="Quote" address={address||title} customer={customer} wording={[quoteDescriptionFromDraft(sections),sections.materials,...sections.notes].filter(Boolean).join("\n\n")} manualTotal={pricing==="one"&&amountsReady("one",{one:totalEx,a:"",b:""})?bricksInclusiveAmount(totalEx):undefined}/>}>
         <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-2 text-base">
             Service overview
@@ -621,6 +626,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {createEnabled ? null : <p className="text-base">Create is switched off. The quote draft stays on this screen.</p>}
           <JobsButton type="button" disabled={!amountsReady(pricing, { one: totalEx, a: optionA, b: optionB })} onClick={() => setStep("choose")}>Generate</JobsButton>
         </div>
+        </DocumentWorkspace>
       ) : null}
       {step === "choose" && !busy ? (
         <div className="flex flex-col gap-3">
@@ -653,6 +659,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
         </div>
       ) : null}
       {step === "ready" && !busy ? (
+        <DocumentWorkspace preview={<DocumentFileReview pdfHref={formalPair?.pdfPath||pdfUrl} sourceHref={docUrl}/>}>
         <div className="flex flex-col gap-4">
           <p className="text-lg font-semibold">{message || "Quote draft is ready."}</p>
           {readyEmail && emailText ? <textarea readOnly value={emailText} rows={10} className={`${fieldClass} py-3`} /> : null}
@@ -669,6 +676,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           {quoteId && showsQuotePdfCheck(title, address) ? <JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message?: string }>("/jobs/api/quote", { mode: "quoteAccept", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message || "Saved as accepted.")).catch((reason) => fail(reason))}>Mark accepted</JobsButton> : null}
           {offer === "email" && quoteId ? <><JobsButton type="button" variant="outline" onClick={() => void postJobs<{ message: string }>("/jobs/api/quote", { mode: "quoteMarkSent", business, jobId, title, address, number: quoteId }).then((result) => setMessage(result.message)).catch((reason) => fail(reason))}>Mark sent</JobsButton><ActionHint id="quoteMarkSent" /></> : null}
         </div>
+        </DocumentWorkspace>
       ) : null}
     </Screen>
   );

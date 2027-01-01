@@ -53,7 +53,7 @@ export function InvoiceWorkspaceDialog({
       aria-labelledby={titleId}
       aria-modal="true"
       onCancel={(event) => { event.preventDefault(); requestClose(); }}
-      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/40 min-[1100px]:w-[60vw] min-[1100px]:max-w-[960px]"
+      className={`fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/40 ${state.step==="edit"||state.step==="ready"?"min-[1100px]:w-[90vw] min-[1100px]:max-w-[1400px]":"min-[1100px]:w-[60vw] min-[1100px]:max-w-[960px]"}`}
     >
       <div className="flex h-full min-h-0 flex-col">
         <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-4 sm:px-8">
@@ -81,7 +81,7 @@ export function InvoiceWorkspaceDialog({
           </div> : null}
         </header>
         <div ref={scrollPane} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-5 py-5 sm:px-8">
-          <div className="mx-auto w-full max-w-3xl">
+          <div className={state.step==="edit"||state.step==="ready"?"mx-auto w-full max-w-7xl":"mx-auto w-full max-w-3xl"}>
             {children(setState, requestClose)}
           </div>
         </div>
