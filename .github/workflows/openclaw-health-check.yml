@@ -8,116 +8,91 @@ permissions:
 
 jobs:
   health-check:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Write SSH key
+      - name: Verify pinned host and read fixed operational statuses
         env:
           OPENCLAW_SSH_KEY: ${{ secrets.OPENCLAW_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${OPENCLAW_SSH_KEY}" ]; then
-            echo "Missing required secret OPENCLAW_SSH_KEY"
-            exit 1
-          fi
-          KEY_FILE="${RUNNER_TEMP}/openclaw_ssh_key"
-          umask 077
-          printf '%s\n' "${OPENCLAW_SSH_KEY}" > "${KEY_FILE}"
-          chmod 600 "${KEY_FILE}"
-          echo "OPENCLAW_KEY_FILE=${KEY_FILE}" >> "${GITHUB_ENV}"
-
-      - name: Run read-only health checks
-        env:
           OPENCLAW_HOST: ${{ secrets.OPENCLAW_HOST }}
           OPENCLAW_USER: ${{ secrets.OPENCLAW_USER }}
         run: |
           set -euo pipefail
-          if [ -z "${OPENCLAW_HOST}" ] || [ -z "${OPENCLAW_USER}" ]; then
-            echo "Missing required secrets OPENCLAW_HOST and/or OPENCLAW_USER"
+          umask 077
+          if [[ -z "${OPENCLAW_SSH_KEY:-}" || ! "${OPENCLAW_HOST:-}" =~ ^[A-Za-z0-9.][A-Za-z0-9.-]*$ || ! "${OPENCLAW_USER:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]; then
+            echo "Missing or invalid operational SSH configuration."
             exit 1
           fi
-          if [ -z "${OPENCLAW_KEY_FILE:-}" ] || [ ! -f "${OPENCLAW_KEY_FILE}" ]; then
-            echo "SSH key file is missing"
+          work="$(mktemp -d "${RUNNER_TEMP}/oro-health.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$OPENCLAW_SSH_KEY" > "$work/key"
+          chmod 600 "$work/key"
+          # Public server identity, independently reported from host and keyscan.
+          # The host address is still taken only from the existing repository secret.
+          printf '%s\n' 'oro-openclaw-pinned ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP5eqdfqwZOXC0Ozla1JUAx9FNvrSxDWNAZWzPpX8VW2' > "$work/known_hosts"
+          if [[ "$(ssh-keygen -lf "$work/known_hosts" | awk '{print $2}')" != 'SHA256:GbHoc9ALeTtLnYSIWP3wldMYzb3+Nayz6yBgRca3ANE' ]]; then
+            echo "Invalid pinned host identity."
             exit 1
           fi
 
-          redact() {
-            # Strict public-log redaction for every byte of remote output.
-            sed -E \
-              -e '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,/-----END [A-Z0-9 ]*PRIVATE KEY-----/s/.*/[REDACTED PRIVATE KEY]/' \
-              -e 's#postgres(ql)?://[^[:space:]'"'"'"]+#postgres\1://[REDACTED]#g' \
-              -e 's#[Bb]earer[[:space:]]+[A-Za-z0-9._~+/=-]+#Bearer [REDACTED]#g' \
-              -e 's#([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Kk][Ee][Yy])[[:space:]]*[=:][[:space:]]*[^[:space:]'"'"'"]+#\1=[REDACTED]#g' \
-              -e 's#ghp_[A-Za-z0-9]+#[REDACTED]#g' \
-              -e 's#gho_[A-Za-z0-9]+#[REDACTED]#g' \
-              -e 's#sk-[A-Za-z0-9_-]+#[REDACTED]#g' \
-              -e 's#xoxb-[A-Za-z0-9-]+#[REDACTED]#g' \
-              -e 's#AIza[0-9A-Za-z_-]+#[REDACTED]#g' \
-              -e 's#bot[0-9]+:[A-Za-z0-9_-]+#bot[REDACTED]#g'
-          }
-
-          set +e
-          ssh \
-            -i "${OPENCLAW_KEY_FILE}" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=15 \
-            "${OPENCLAW_USER}@${OPENCLAW_HOST}" \
-            'bash -s' <<'REMOTE' 2>&1 | redact
-          set +e
+          # Never print raw remote output or SSH errors in a public repository.
+          # Only fixed and strictly validated status lines reach the Actions log.
+          if ! timeout 45s ssh -F /dev/null -T \
+            -i "$work/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$work/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=oro-openclaw-pinned \
+            -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15 \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no \
+            "${OPENCLAW_USER}@${OPENCLAW_HOST}" 'bash -s' > "$work/result" 2> "$work/error" <<'REMOTE'
+          set -eu
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-
-          echo "=== systemctl --user status openclaw-gateway ==="
-          systemctl --user status openclaw-gateway --no-pager || true
-
-          echo
-          echo "=== crontab -l ==="
-          crontab -l || true
-
-          echo
-          echo "=== openclaw cron list --all ==="
-          export PATH="$HOME/.openclaw/tools/node-v24.22.1/bin:$PATH"
-          openclaw cron list --all || true
-
-          echo
-          echo "=== ~/.openclaw/state/job-errors.log (last 40) ==="
-          if [ -f "$HOME/.openclaw/state/job-errors.log" ]; then
-            tail -n 40 "$HOME/.openclaw/state/job-errors.log"
+          if systemctl --user is-active --quiet openclaw-gateway 2>/dev/null; then
+            echo "gateway=active"
           else
-            echo "job-errors.log not present"
+            echo "gateway=inactive_or_unknown"
           fi
-
-          echo
-          echo "=== recent ~/.openclaw/state/*.log (last 5 lines each) ==="
-          if [ -d "$HOME/.openclaw/state" ]; then
-            # Newest log files first; print a short tail of each.
-            find "$HOME/.openclaw/state" -maxdepth 1 -type f -name '*.log' -printf '%T@ %p\n' 2>/dev/null \
-              | sort -nr \
-              | head -n 20 \
-              | cut -d' ' -f2- \
-              | while IFS= read -r logfile; do
-                  echo "--- ${logfile} ---"
-                  tail -n 5 "$logfile" || true
-                done || true
+          if systemctl is-active --quiet cron 2>/dev/null; then
+            echo "cron=active"
           else
-            echo "state directory not present"
+            echo "cron=inactive_or_unknown"
           fi
-          # Read-only diagnostics must not fail the step after SSH connected.
-          exit 0
+          if crontab -l 2>/dev/null | grep -qE '^[[:space:]]*[^#[:space:]].*/neon_backup\.sh([[:space:]]|$)'; then
+            echo "backup_schedule=present"
+          else
+            echo "backup_schedule=absent_or_unknown"
+          fi
+          marker="$HOME/.openclaw/state/neon-backup-offsite-success.json"
+          now="$(date +%s)"
+          modified="$(stat -c %Y -- "$marker" 2>/dev/null || true)"
+          if [[ "$modified" =~ ^[0-9]+$ ]] && (( modified <= now )); then
+            if (( now - modified <= 26 * 3600 )); then
+              echo "offsite_success_marker=recent"
+            else
+              echo "offsite_success_marker=stale"
+            fi
+          else
+            echo "offsite_success_marker=missing_or_unknown"
+          fi
           REMOTE
-          # Copy PIPESTATUS in one assignment. Expanding PIPESTATUS[0] first
-          # clobbers the array, so PIPESTATUS[1] is unbound under set -u.
-          pipe_status=("${PIPESTATUS[@]}")
-          ssh_status="${pipe_status[0]}"
-          redact_status="${pipe_status[1]}"
-          set -e
-          if [ "${redact_status}" -ne 0 ]; then
-            echo "Redaction filter failed"
+          then
+            echo "Pinned SSH connection or fixed health query failed."
             exit 1
           fi
-          exit "${ssh_status}"
-
-      - name: Remove SSH key
-        if: always()
-        run: |
-          rm -f "${RUNNER_TEMP}/openclaw_ssh_key" "${OPENCLAW_KEY_FILE:-}"
+          mapfile -t statuses < "$work/result"
+          if [[ "${#statuses[@]}" != 4 ||
+                ! "${statuses[0]:-}" =~ ^gateway=(active|inactive_or_unknown)$ ||
+                ! "${statuses[1]:-}" =~ ^cron=(active|inactive_or_unknown)$ ||
+                ! "${statuses[2]:-}" =~ ^backup_schedule=(present|absent_or_unknown)$ ||
+                ! "${statuses[3]:-}" =~ ^offsite_success_marker=(recent|stale|missing_or_unknown)$ ]]; then
+            echo "Unexpected remote response; output withheld."
+            exit 1
+          fi
+          printf '%s\n' "pinned_ssh=verified" "${statuses[@]}"
+          if [[ "${statuses[0]}" != gateway=active ||
+                "${statuses[1]}" != cron=active ||
+                "${statuses[2]}" != backup_schedule=present ||
+                "${statuses[3]}" != offsite_success_marker=recent ]]; then
+            echo "One or more status checks need review."
+            exit 1
+          fi
