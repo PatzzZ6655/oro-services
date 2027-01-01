@@ -20,7 +20,7 @@ import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import * as workflowRuntime from "@/lib/platform/workflow/runtime";
 import {relationalWorkflowProof} from "./workflow-relational-store";
 test("real relational workflow: existing canonical jobs and visits, scoped non-owner writers, historical hold and authenticated appointment",async t=>{
- const db=await openIsolatedPg({lifecycle:false,migrations:["007_platform_schedule_fields.sql","019_platform_job_times.sql","058_booking_cards.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
+ const db=await openIsolatedPg({lifecycle:false,migrations:["007_platform_schedule_fields.sql","019_platform_job_times.sql","071_a11_link_persistence.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
  const suffix=db.schema.slice(3);assert.match(suffix,/^[a-f0-9]{32}$/);
  const legacy="wf_legacy_"+suffix,writer="wf_writer_"+suffix;
  const roles:string[]=[];
@@ -43,7 +43,23 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
   const n2={jobId:id,business:"emoro" as const,evidenceSha256:"e".repeat(64),approvalRef:"fixture approval",aliases:[alias]};
   await transitionN2Authority(db.query,{...n2,expectedRevision:0,to:"prepared"});
   await transitionN2Authority(db.query,{...n2,aliases:[],expectedRevision:1,to:"promoted"});
-  await db.query(readFileSync(new URL("./fixtures/workflow-relational.sql",import.meta.url),"utf8"));
+  const schema=readFileSync(new URL("../db/drafts/078-workflow-schema-rehearsal.sql",import.meta.url),"utf8");
+  const legacyJobs=await db.query("SELECT to_jsonb(j) AS row FROM platform.jobs j ORDER BY notion_id");
+  const legacyVisits=await db.query("SELECT to_jsonb(v) AS row FROM platform.job_visits v ORDER BY id");
+  await assert.rejects(db.query(schema),/requires approved isolated database/);
+  assert.equal((await db.query<{exists:boolean}>("SELECT to_regnamespace('workflow_rel') IS NOT NULL AS exists"))[0]?.exists,false);
+  await runQueryTransaction(db.query,async q=>{
+   await q("SET LOCAL oro.workflow_schema_rehearsal_approved='1'");
+   await q(schema);
+   await q("SELECT platform.register_schema_migration('078-workflow-schema-rehearsal.sql',$1,'fixture','isolated schema rehearsal only')",[createHash("sha256").update(schema).digest("hex")]);
+  });
+  assert.deepEqual(await db.query("SELECT to_jsonb(j)-ARRAY['wf_org','wf_phase','wf_authority_revision','wf_case_revision'] AS row FROM platform.jobs j ORDER BY notion_id"),legacyJobs);
+  assert.deepEqual(await db.query("SELECT to_jsonb(v)-ARRAY['wf_org','wf_business','wf_status','wf_revision','wf_access','wf_access_evidence','wf_appointment_evidence'] AS row FROM platform.job_visits v ORDER BY id"),legacyVisits);
+  assert.equal((await db.query<{n:number}>("SELECT count(*)::int AS n FROM platform.jobs WHERE wf_phase<>'legacy'"))[0]?.n,0);
+  for(const table of ["work_item","visit_item","visit_history","receipt","calendar_intent","writer_acl","actor_acl"]){
+   assert.equal((await db.query<{n:number}>(`SELECT count(*)::int AS n FROM workflow_rel.${table}`))[0]?.n,0);
+  }
+  await assert.rejects(runQueryTransaction(db.query,async q=>{await q("SET LOCAL oro.workflow_schema_rehearsal_approved='1'");await q(schema)}),/existing or partial workflow schema/);
   await db.query("UPDATE platform.jobs SET wf_org=$2,wf_phase='prepared',wf_authority_revision=1 WHERE notion_id=$1",[id,scope.orgId]);
   await db.query("UPDATE platform.jobs SET wf_org=$2,wf_phase='prepared',wf_authority_revision=1 WHERE notion_id=$1",[historical,scope.orgId]);
   await assert.rejects(db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=2 WHERE notion_id=$1",[historical]),/historical visits require explicit classification/);
@@ -68,6 +84,7 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
    GRANT INSERT(id,job_id,position,visit_date,visit_time,place,event_id), UPDATE(job_id,visit_date,visit_time,event_id), DELETE ON platform.job_visits TO "${legacy}";
    GRANT UPDATE(status,scheduled_at,completed_at,departed_at,title,google_calendar_event_id,waiting_event_id) ON platform.jobs TO "${legacy}";
    GRANT SELECT,INSERT,UPDATE,DELETE ON platform.departures,platform.leaves,platform.booking_cards,platform.job_step_log TO "${legacy}";
+   GRANT SELECT ON platform.booking_reschedule_requests TO "${legacy}";
    GRANT SELECT(notion_id,business,wf_org,wf_phase,wf_authority_revision,wf_case_revision), UPDATE(wf_case_revision) ON platform.jobs TO "${writer}";
    GRANT SELECT(id,job_id,position,visit_date,visit_time,wf_org,wf_business,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence),
      INSERT(id,job_id,position,visit_date,visit_time,wf_org,wf_business,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence),
@@ -127,6 +144,14 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
   await assert.rejects(asRole(legacy,"SET ROLE "+writer),/permission denied/);
   await asRole(legacy,"UPDATE platform.jobs SET title='Ordinary non-operational edit' WHERE notion_id=$1",[id]);
   await asRole(legacy,"UPDATE platform.jobs SET status='Quoting' WHERE notion_id=$1",[other]);
+  // Actual 071 A11 identities and deferred consistency remain compatible.
+  const bookingSql="INSERT INTO platform.booking_cards(legal_entity_id,business,job_id,token_hash,scheduled_start,scheduled_end) VALUES($1,$1,$2,$3,'2027-01-06 09:00+11','2027-01-06 10:00+11') RETURNING id";
+  await assert.rejects(asRole(legacy,bookingSql,["emoro",id,"1".repeat(64)]),/workflow legacy relation fenced/);
+  const legacyBooking=await asRole(legacy,bookingSql,["emporo",other,"2".repeat(64)]);
+  assert.equal(legacyBooking.length,1);
+  await asRole(legacy,"UPDATE platform.booking_cards SET status='completed' WHERE id=$1",[legacyBooking[0].id]);
+  await assert.rejects(asRole(legacy,"DELETE FROM platform.booking_cards WHERE id=$1",[legacyBooking[0].id]),/A11 booking identity cannot be deleted/);
+
   assert.equal((await asRole(writer,"SELECT notion_id FROM platform.jobs WHERE notion_id=$1",[other])).length,0);
   await assert.rejects(asRole(writer,"UPDATE platform.jobs SET status='Complete' WHERE notion_id=$1",[id]),/permission denied/);
   await assert.rejects(asRole(writer,"UPDATE platform.invoices SET status='Draft' WHERE notion_id='fixture-invoice'"),/permission denied/);
