@@ -1,3 +1,4 @@
+import {assertLegacyWorkflowJob} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { connection } from "next/server";
 import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
@@ -50,6 +51,7 @@ export async function POST(request: Request): Promise<Response> {
       [page.chaseId],
     );
     const row = rows[0];
+    await assertLegacyWorkflowJob(opened.query,{jobId:page.jobId});
     const n2=await openN2Runtime(opened.query);
     if(n2){if(!row?.job_id)return Response.json({saved:false,message:"工单无法核实。没有保存。"},{status:503});await assertN2CalendarJob(n2,{jobId:row.job_id})}
     if (!row) return Response.json({ saved: false, message: "找不到这条跟进。" }, { status: 404 });
@@ -82,8 +84,9 @@ export async function POST(request: Request): Promise<Response> {
     });
     const tenants = await opened.query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [row.job_id ?? page.jobId]).catch(() => []);
     const phone = [row.phone ?? "", ...tenants.map((item) => item.phone ?? "")].filter(Boolean).join(",");
-    const written = plan.calendar ? await applyCalendarPlan({ ...plan.calendar.payload, phone }) : null;
-    const eventId = written && written.eventId && written.action !== "skipped" && written.action !== "failed" ? written.eventId : plan.eventId;
+    const written = plan.calendar ? await applyCalendarPlan({ ...plan.calendar.payload, phone },fetch,process.env,opened.query,{jobId:page.jobId,business:row.business==="emporo"?"emporo":"emoro"}) : null;
+    if(written?.action==="failed")return Response.json({saved:false,message:"Calendar could not be verified. No changes saved."},{status:409});
+    const eventId = written && written.eventId && written.action !== "skipped" ? written.eventId : plan.eventId;
     if (kind === "collect") {
       await opened.query(
         `UPDATE platform.jobs SET key_collect_date = $2, key_collect_time = $3, key_collect_event_id = $4 WHERE notion_id = $1`,

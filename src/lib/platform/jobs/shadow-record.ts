@@ -1,3 +1,4 @@
+import {assertLegacyWorkflowJob} from "@/lib/platform/workflow/legacy-fence";
 import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2Runtime,assertN2LegacyJobAction} from "@/lib/platform/cutover/n2-runtime";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
@@ -172,7 +173,7 @@ export function applyStoredJobs(jobs: readonly SampleJob[], stored: readonly Sto
 export async function recordJobEdit(row: SaveJob, query: Query | null, branchId: string): Promise<{ recorded: boolean; reason: string; drafts?: TimeSync[]; mail?: VisitMail | null }> {
   const guarded = await guard(query, branchId);
   if (!guarded.ok) return { recorded: false, reason: guarded.reason };
-  try{const n2=await openN2Runtime(guarded.query);if(n2)await assertN2LegacyJobAction(n2,{jobId:row.jobId,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{return {recorded:false,reason:"Job is under migration review; no changes were saved."}}
+  try{await assertLegacyWorkflowJob(guarded.query,{jobId:row.jobId,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined});const n2=await openN2Runtime(guarded.query);if(n2)await assertN2LegacyJobAction(n2,{jobId:row.jobId,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{return {recorded:false,reason:"Job is under migration review; no changes were saved."}}
   const previous = await readStoredTimes(guarded.query, row.jobId);
   const createdAt = await createdAtForOwnJob(row.jobId);
   await guarded.query(
@@ -236,6 +237,7 @@ export async function recordJobEdit(row: SaveJob, query: Query | null, branchId:
 
 async function saveJobVisits(query: Query, row: SaveJob, previous: StoredTimes | undefined, drafts: TimeSync[]): Promise<VisitMail | null> {
   const business = row.business === "emporo" ? "emporo" : "emoro";
+  await assertLegacyWorkflowJob(query,{jobId:row.jobId,business});
   const next = (row.visits ?? []).map((visit) => ({ ...visit, place: cleanVisitPlace(visit.place), date: visit.date.trim(), time: visit.time.trim() }));
   const stored = await query<{ id: string; position: number | string; visit_date: string | null; visit_time: string | null; place: string | null; event_id: string | null }>(
     `SELECT id, position, visit_date, visit_time, place, event_id FROM platform.job_visits WHERE job_id = $1 ORDER BY position`,
@@ -259,7 +261,7 @@ async function saveJobVisits(query: Query, row: SaveJob, previous: StoredTimes |
   const eventIds = new Map(beforeExtras.map((visit) => [visit.id, visit.eventId]));
   for (const step of steps) {
     if (step.change === "keep" || !step.payload) continue;
-    const written = await applyCalendarPlan(step.payload);
+    const written = await applyCalendarPlan(step.payload,fetch,process.env,query,{jobId:row.jobId,business});
     if (step.change === "delete") {
       eventIds.set(step.id, "");
       continue;
@@ -362,7 +364,7 @@ async function writeJobTimes(query: Query, row: SaveJob, current: StoredTimes | 
   }));
   for (const plan of plans) {
     if (plan.effect !== "move" || !plan.calendar) continue;
-    const written = await applyCalendarPlan({ ...plan.calendar.payload, phone: row.fields.tenantPhone });
+    const written = await applyCalendarPlan({ ...plan.calendar.payload, phone: row.fields.tenantPhone },fetch,process.env,query,{jobId:row.jobId,business});
     if (written.eventId && written.action !== "skipped" && written.action !== "failed") plan.eventId = written.eventId;
   }
   const work = plans.find((item) => item.kind === "work");

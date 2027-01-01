@@ -1,3 +1,4 @@
+import {workflowFenceInstalled,legacyWorkflowHeld} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, testBranchId } from "@/lib/platform/automations/types";
@@ -101,6 +102,7 @@ export async function reconcileRealCalendars(input: {
   if (input.branch === productionBranchId || input.branch.includes(productionBranchId) || input.branch !== testBranchId) return report;
   const env = input.env ?? process.env;
   const n2=await openN2Runtime(input.query,env);
+  const workflowFence=await workflowFenceInstalled(input.query,env);
   const fetchImpl = input.fetchImpl ?? fetch;
   const today = melbourneDate(input.now);
   const until = addCalendarDays(today, 14);
@@ -118,6 +120,7 @@ export async function reconcileRealCalendars(input: {
   const writes = !input.dryRun && realSwitchOn(env, "calendar");
   report.writeEnabled = writes && calendarSyncEnabled(env);
   for (const row of due) {
+    if(workflowFence&&await legacyWorkflowHeld(input.query,row.notion_id)){report.historicalHolds=(report.historicalHolds??0)+1;continue;}
     if(n2){try{await assertN2CalendarJob(n2,{jobId:row.notion_id,business:row.business==="emoro"||row.business==="emporo"?row.business:undefined})}catch{report.historicalHolds=(report.historicalHolds??0)+1;continue}}
     const testJob = isTestJob(row.phones ?? "");
     const business = row.business === "emporo" ? "emporo" : "emoro";
@@ -181,7 +184,7 @@ export async function reconcileRealCalendars(input: {
       description: makeCalendarDescription(name, phone, row.priority ?? ""),
       ...(eventId ? {} : { colorId: scheduleColors[business] }),
       phone,
-    }, fetchImpl, env);
+    }, fetchImpl, env,input.query,{jobId:row.notion_id,business});
     if (written.action === "skipped") { report.skippedWrites += 1; continue; }
     if (!written.eventId || written.action === "failed") { report.failedWrites += 1; continue; }
     report.wrote = true;

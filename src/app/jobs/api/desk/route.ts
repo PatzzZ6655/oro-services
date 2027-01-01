@@ -1,3 +1,4 @@
+import {jobsCookieValue,readJobsSession} from "@/lib/jobs-app/session";
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { deskListScope, type DeskListScope } from "@/lib/jobs-app/desk-list";
@@ -19,5 +20,5 @@ export async function POST(request: Request) {
   const input = body && typeof body === "object" ? body as { business?: unknown; scope?: unknown } : {};
   const business: Business = isBusiness(input.business) ? input.business : "emoro";
   const scope: DeskListScope = deskListScope(input.scope);
-  try{return jobsJson(await loadDeskPayload(business, scope))}catch{return jobsJson({ok:false,message:"The job data sources could not be verified. Refresh before retrying."},503)}
+  try{const session=await readJobsSession(jobsCookieValue(request));return jobsJson(await loadDeskPayload(business, scope,undefined,session?.email??""))}catch{return jobsJson({ok:false,message:"The job data sources could not be verified. Refresh before retrying."},503)}
 }

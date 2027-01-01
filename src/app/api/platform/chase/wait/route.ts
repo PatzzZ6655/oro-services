@@ -1,3 +1,4 @@
+import {assertLegacyWorkflowJob} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { connection } from "next/server";
 import { chaseEnabled, readChasePageToken } from "@/lib/job-status/chase";
@@ -20,6 +21,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const opened = await openChaseQuery();
     if ("note" in opened) return Response.json({ saved: false, message: opened.note }, { status: 503 });
+    await assertLegacyWorkflowJob(opened.query,{jobId:page.jobId});
     const n2=await openN2Runtime(opened.query);
     if(n2)await assertN2CalendarJob(n2,{jobId:page.jobId});
     if (!date) {
@@ -46,8 +48,9 @@ export async function POST(request: Request): Promise<Response> {
       time,
       eventId: job?.waiting_event_id ?? "",
     });
-    const written = await applyCalendarPlan({ ...plan.payload, phone: phones.map((item) => item.phone ?? "").filter(Boolean).join(",") });
-    const eventId = written.eventId && written.action !== "skipped" && written.action !== "failed" ? written.eventId : plan.payload.event ?? "";
+    const written = await applyCalendarPlan({ ...plan.payload, phone: phones.map((item) => item.phone ?? "").filter(Boolean).join(",") },fetch,process.env,opened.query,{jobId:page.jobId,business});
+    if(written?.action==="failed")return Response.json({saved:false,message:"Calendar could not be verified. No changes saved."},{status:409});
+    const eventId = written.eventId && written.action !== "skipped" ? written.eventId : plan.payload.event ?? "";
     await opened.query(
       `UPDATE platform.jobs
        SET waiting_follow_date = $2, waiting_follow_time = $3, waiting_calendar_plan = $4, waiting_event_id = $5, waiting_reminded_at = NULL

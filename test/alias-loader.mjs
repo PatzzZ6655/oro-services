@@ -16,7 +16,7 @@ export async function resolve(specifier, context, nextResolve) {
     return { url: pathToFileURL(join(root, "test/stubs/server-only.mjs")).href, shortCircuit: true };
   }
 
-  if (specifier === "next/server" || specifier === "next/cache") {
+  if (specifier === "next/server" || specifier === "next/cache" || specifier === "next/headers" || specifier === "next/navigation") {
     return nextResolve(`${specifier}.js`, context);
   }
 

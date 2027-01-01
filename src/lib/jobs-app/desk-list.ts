@@ -49,6 +49,7 @@ export function deskMainOf(status: string): MainStatus | "" {
 
 export type DeskMainSource = {
   status: string;
+  operationalWorkflow?:import("@/lib/platform/workflow/display").OperationalDisplay;
 };
 
 /**
@@ -57,6 +58,7 @@ export type DeskMainSource = {
  * Contacting Tenant stays Contacting Tenant even when a quote is already open.
  */
 export function deskMainShown(row: DeskMainSource): MainStatus | "" {
+  if(row.operationalWorkflow?.needsAction)return "in_progress";
   return deskMainOf(row.status);
 }
 
@@ -249,8 +251,8 @@ export function deskJobInScope(status: string, scope: DeskListScope | "all"): bo
   return scope === "all" || deskJobScope(status) === scope;
 }
 
-export function deskJobsInScope<T extends { status: string }>(jobs: readonly T[], scope: DeskListScope | "all"): T[] {
-  return jobs.filter((job) => deskJobInScope(job.status, scope));
+export function deskJobsInScope<T extends DeskMainSource>(jobs: readonly T[], scope: DeskListScope | "all"): T[] {
+  return jobs.filter((job) => job.operationalWorkflow?.needsAction ? scope==="all"||scope==="active" : deskJobInScope(job.status, scope));
 }
 
 /** Notion Status names for a desk list scope. Active excludes Complete and the Closed statuses. */
@@ -295,6 +297,7 @@ export type DeskDoc = {
 };
 
 export type DeskJob = {
+  operationalWorkflow?:import("@/lib/platform/workflow/display").OperationalDisplay;
   jobId: string;
   business: Business;
   address: string;
@@ -386,7 +389,7 @@ export function joinDeskRows(
     return {
       ...job,
       test: isDeskTestJob(job.title, job.address),
-      main: deskMainShown({ status: job.status }),
+      main: deskMainShown(job),
       quote,
       invoices: invoices.filter((invoice) => sameId(invoice.jobId, job.jobId)),
     };

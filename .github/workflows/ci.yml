@@ -17,14 +17,14 @@ jobs:
           cache: npm
       # N2 fixture admission verifies PostgreSQL's server-side address. A
       # port-published bridge service sees a Docker interface, not loopback.
-      # Keep PostgreSQL 16 and use the disposable Linux runner's host network;
+      # Match production PostgreSQL 18 and use the disposable Linux runner's host network;
       # bind only loopback, without mounts, privileged mode, or real credentials.
-      - name: Start isolated loopback PostgreSQL 16
+      - name: Start isolated loopback PostgreSQL 18
         run: |
           set -euo pipefail
           docker run -d --network host --name "$CI_POSTGRES_CONTAINER" \
             -e POSTGRES_USER=oro_test -e POSTGRES_PASSWORD=oro_test \
-            -e POSTGRES_DB=oro_a2_test postgres:16 \
+            -e POSTGRES_DB=oro_a2_test postgres:18 \
             -c listen_addresses=127.0.0.1 -c port=55432
           for attempt in $(seq 1 60); do
             if docker exec "$CI_POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -p 55432 -U oro_test -d oro_a2_test; then
@@ -34,6 +34,9 @@ jobs:
           done
           identity="$(docker exec -e PGPASSWORD=oro_test "$CI_POSTGRES_CONTAINER" psql -X -h 127.0.0.1 -p 55432 -U oro_test -d oro_a2_test -Aqt -v ON_ERROR_STOP=1 -c "SELECT current_database() || '|' || host(inet_server_addr()) || '|' || coalesce(nullif(current_setting('neon.branch_id',true),''),'none')")"
           test "$identity" = 'oro_a2_test|127.0.0.1|none'
+          version="$(docker exec -e PGPASSWORD=oro_test "$CI_POSTGRES_CONTAINER" psql -X -h 127.0.0.1 -p 55432 -U oro_test -d oro_a2_test -Aqt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')"
+          [[ "$version" =~ ^18[0-9]{4}$ ]]
+          printf 'Isolated PostgreSQL version_num=%s\n' "$version"
       - run: npm ci
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: python3 test/site-health-offline.py

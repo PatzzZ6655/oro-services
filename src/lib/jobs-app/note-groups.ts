@@ -7,6 +7,7 @@ export const noteGroups = ["progress", "contacting", "active", "chore", "opportu
 export type NoteGroup = (typeof noteGroups)[number];
 
 export type NoteJob = {
+  operationalWorkflow?:import("@/lib/platform/workflow/display").OperationalDisplay;
   business: Business;
   jobId: string;
   title: string;

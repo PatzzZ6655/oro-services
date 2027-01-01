@@ -1,3 +1,5 @@
+import {loadWorkflowOverlay,applyWorkflowOverlay} from "@/lib/platform/workflow/surface-overlay";
+import type {OperationalDisplay} from "@/lib/platform/workflow/display";
 import {deskN2HoldReview} from "@/lib/platform/cutover/n2-hold-review";
 import { openN2AggregateRuntime } from "@/lib/platform/cutover/n2-runtime";
 import {loadN2DeskRegistry,mergeN2DeskJobs,mergeN2DeskDocuments,validateN2DeskPromoted} from "@/lib/platform/cutover/n2-desk-source";
@@ -92,7 +94,7 @@ async function deskInvoices(
 }
 
 function deskJobsFromLoaded(
-  loaded: readonly SmsOpenJob[],
+  loaded: readonly (SmsOpenJob&{operationalWorkflow?:OperationalDisplay})[],
   marks: Awaited<ReturnType<typeof loadJobStepMarks>>,
   mutes: Awaited<ReturnType<typeof loadContactMutesForJobs>>,
   bounces: Awaited<ReturnType<typeof loadIntroBounces>>,
@@ -110,6 +112,7 @@ function deskJobsFromLoaded(
       address: job.address,
       title: job.title,
       status: job.status,
+      operationalWorkflow:job.operationalWorkflow,
       tenantName: job.tenant ?? "",
       tenantPhone: job.tenantPhone ?? "",
       tenantEmail: job.tenantEmail ?? "",
@@ -146,15 +149,16 @@ function deskJobsFromLoaded(
 }
 
 /** Desktop /jobs/list payload. Neon-only skips every Notion job and document read. */
-export async function loadDeskPayload(business: Business, scope: DeskListScope, query?: Query | null) {
+export async function loadDeskPayload(business: Business, scope: DeskListScope, query?: Query | null, email?:string) {
   const n2=await openN2AggregateRuntime(query);
+  const workflowOverlay=email===undefined?new Map():await loadWorkflowOverlay(email,n2??query??undefined,business);
   const onlyNeon = neonOnlyOn();
   const neonOn = neonDeskOn()||Boolean(n2);
   const registry=n2?await loadN2DeskRegistry(n2,business):[];
   if(n2)await validateN2DeskPromoted(n2,registry,business);
   const [notionJobs, copied, createdByJob, customerTitles, quoteRows, invoiceRows, neonQuotes, neonInvoices] = await Promise.all([
     onlyNeon ? Promise.resolve([]) : n2 ? listDeskNotionJobs(business, undefined, "all", true) : listDeskNotionJobs(business, undefined, scope),
-    neonOn ? n2 ? listNeonDeskJobs(business, n2, "all", true) : listNeonDeskJobs(business, query, scope).catch(() => []) : Promise.resolve([]),
+    neonOn ? n2 ? listNeonDeskJobs(business, n2, "all", true) : (workflowOverlay.size?listNeonDeskJobs(business, query, "all"):listNeonDeskJobs(business, query, scope)).catch(() => []) : Promise.resolve([]),
     neonOn ? loadJobCreatedAtMap(query).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     loadCustomerEmailTitles(business),
     onlyNeon ? Promise.resolve([]) : recentDocs(business, "quote",Boolean(n2)),
@@ -163,7 +167,7 @@ export async function loadDeskPayload(business: Business, scope: DeskListScope, 
     neonOn ? loadNeonDeskDocs(business, "invoice", n2??query,Boolean(n2)).catch(e=>{if(n2)throw e;return []}) : Promise.resolve([]),
   ]);
   const routing=n2?mergeN2DeskJobs({business,registry,notion:notionJobs,neon:copied}):null;
-  const loaded = deskJobsInScope(routing?.jobs??chooseDeskJobs(notionJobs, copied), scope);
+  const loaded = deskJobsInScope(applyWorkflowOverlay(routing?.jobs??chooseDeskJobs(notionJobs, copied),workflowOverlay), scope);
   const jobIds = loaded.map((job) => job.jobId);
   const [marks, mutes, bounces, stepLogs, keysCollected, firstBooking] = await Promise.all([
     loadJobStepMarks(jobIds),

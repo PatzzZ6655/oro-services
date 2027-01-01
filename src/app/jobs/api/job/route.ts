@@ -1,3 +1,6 @@
+import {loadWorkflowOverlay,workflowSurfaceKey} from "@/lib/platform/workflow/surface-overlay";
+import {jobsCookieValue,readJobsSession} from "@/lib/jobs-app/session";
+import type {OperationalDisplay} from "@/lib/platform/workflow/display";
 import { fieldDraftEnabled } from "@/lib/platform/reports/plumbing/field-draft-store";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { detachOwnedContactGroup } from "@/lib/platform/cutover/owned-contact-groups";
@@ -56,6 +59,18 @@ export async function POST(request: Request) {
     if (!staff) return denied;
   }
   const action = typeof body?.action === "string" ? body.action : "load";
+  let operationalWorkflow:OperationalDisplay|undefined;
+  try{
+    const session=await readJobsSession(jobsCookieValue(request));
+    const overlay=await loadWorkflowOverlay(session?.email??"",undefined,business);
+    const key=workflowSurfaceKey(business,jobId);
+    if(overlay.has(key)){
+      const display=overlay.get(key);
+      if(!display)return jobsJson({ok:false,message:"Workflow access is not verified."},403);
+      operationalWorkflow=display;
+      if(action!=="load")return jobsJson({ok:false,message:"Use the verified workflow. Legacy actions are held for this job."},409);
+    }
+  }catch{return jobsJson({ok:false,message:"Workflow status could not be verified."},503);}
 
   if (action === "copyPrefill") {
     const loaded = await loadJob(business, jobId);
@@ -85,6 +100,7 @@ export async function POST(request: Request) {
       ok: true,
       job: {
         ...loaded.job,
+        ...(operationalWorkflow?{operationalWorkflow}:{}),
         contacts,
         status,
         scheduled,

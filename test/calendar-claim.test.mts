@@ -195,6 +195,7 @@ test("a real booking can update the calendar without sending mail when the flag 
   };
   const sql: string[] = [];
   const query = (async (text: string) => {
+    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
     sql.push(text);
     if (text.includes("job_tenants")) return [{ phone: "0412345678" }] as never[];
     if (text.includes("tenant_chases")) return [] as never[];

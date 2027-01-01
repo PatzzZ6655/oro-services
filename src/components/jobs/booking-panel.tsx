@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { bookDayChips, bookTimeChips, bookingConfirmAllowed, bookingSummary, realBookingTapMessage, suggestBookSlot, type BookSlot } from "@/lib/job-status/book-slot";
 import { cleanVisitFor, type VisitFor } from "@/lib/job-status/visit-for-choice";
-import { actionLabel, bookingActions, scheduleLine, type BookingAction } from "@/lib/job-status/booking-plan";
+import { actionLabel, bookingActions, scheduleLine, selectUniqueVisit, type BookingAction } from "@/lib/job-status/booking-plan";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { flowCard, flowHint, flowLabel, flowPillLater, flowPillNext, flowTitle } from "@/components/jobs/flow-style";
 import { bookingSaveHint } from "@/lib/job-action-hints";
@@ -72,7 +72,7 @@ export function BookingPanel({
   const locked = readOnly ?? !bookingConfirmAllowed(phone).allowed;
   const defaultVisitFor: VisitFor = vacant ? "none" : neighbourInvolved ? "neighbour" : "tenant";
   const [action, setAction] = useState<BookingAction | "">(initialAction);
-  const [visitId, setVisitId] = useState(visits[0]?.id ?? "");
+  const [visitId, setVisitId] = useState(selectUniqueVisit(visits,"")?.id ?? "");
   const suggested = suggestBookSlot({ scheduled: visits[0] ? `${visits[0].date}${visits[0].time ? `T${visits[0].time}` : ""}` : "" });
   const [slot, setSlot] = useState<BookSlot>(action === "add" ? suggestBookSlot({}) : suggested);
   const [notify, setNotify] = useState(false);
@@ -82,6 +82,8 @@ export function BookingPanel({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const days = bookDayChips();
+  const selected = selectUniqueVisit(visits,visitId);
+  const requiresVisit = action === "change" || action === "cancel";
 
   function explainLocked() {
     setMessage(realBookingTapMessage);
@@ -90,7 +92,8 @@ export function BookingPanel({
   function open(next: BookingAction) {
     setAction(next);
     setMessage("");
-    const current = visits.find((visit) => visit.id === visitId) ?? visits[0];
+    setNotify(false);
+    const current = selectUniqueVisit(visits,visitId);
     if (next === "add" || !current) {
       setSlot(suggestBookSlot({}));
       setVisitFor(defaultVisitFor);
@@ -106,7 +109,8 @@ export function BookingPanel({
 
   async function confirm() {
     if (locked || !action) return;
-    const chosen = action === "cancel" || action === "change" ? visits.find((visit) => visit.id === visitId) ?? visits[0] : null;
+    const chosen = requiresVisit ? selected : null;
+    if(requiresVisit && !chosen){setMessage("Choose the exact visit first.");return;}
     const date = action === "cancel" ? chosen?.date ?? "" : slot.date;
     const time = action === "cancel" ? chosen?.time ?? "" : slot.time;
     if (!date) {
@@ -214,11 +218,12 @@ export function BookingPanel({
       ) : null}
       {action && action !== "cancel" ? (
         <div className="mt-4 flex min-w-0 flex-col gap-3">
-          {action === "change" && visits.length > 1 ? (
+          {action === "change" && (visits.length > 1 || !selected) ? (
             <div className="flex flex-wrap gap-2">
               {visits.map((visit, index) => (
                 <button key={visit.id} type="button" aria-pressed={visitId === visit.id} onClick={() => {
                   setVisitId(visit.id);
+                  setNotify(false);
                   setSlot({ date: visit.date, time: /^\d{2}:\d{2}$/.test(visit.time) || visit.time === "morning" || visit.time === "afternoon" ? visit.time : "" });
                   setVisitFor(cleanVisitFor(visit.audience));
                   setNeighbourEmail(visit.neighbourEmail ?? "");
@@ -252,23 +257,23 @@ export function BookingPanel({
             ))}
           </div>
           <p className="text-lg font-semibold">{bookingSummary(slot)}</p>
-          <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+          <JobsButton type="button" disabled={pending || locked || (requiresVisit && !selected)} onClick={() => void confirm()}>Confirm</JobsButton>
           <p className={flowHint}>{bookingSaveHint({ kind: "confirm", testJob, calendar, mail })}</p>
         </div>
       ) : null}
       {action === "cancel" ? (
         <div className="mt-4 flex flex-col gap-3">
-          {visits.length > 1 ? (
+          {(visits.length > 1 || !selected) ? (
             <div className="flex flex-wrap gap-2">
               {visits.map((visit, index) => (
-                <button key={visit.id} type="button" aria-pressed={visitId === visit.id} onClick={() => setVisitId(visit.id)} className={chip(visitId === visit.id)}>
+                <button key={visit.id} type="button" aria-pressed={visitId === visit.id} onClick={() => {setVisitId(visit.id);setNotify(false);setVisitFor(cleanVisitFor(visit.audience));setNeighbourEmail(visit.neighbourEmail ?? "");setMentionTenant(visit.mentionTenant === true);}} className={chip(visitId === visit.id)}>
                   {index === 0 ? "Visit 1" : `Visit ${index + 1}`}
                 </button>
               ))}
             </div>
           ) : null}
-          <p className="text-lg font-semibold">Cancel: {scheduleLine(visits.find((visit) => visit.id === visitId) ?? visits[0] ?? { date: "", time: "" }) || "this booking"}</p>
-          <JobsButton type="button" disabled={pending || locked} onClick={() => void confirm()}>Confirm</JobsButton>
+          <p className="text-lg font-semibold">Cancel: {selected ? scheduleLine(selected) || selected.date : "Choose the exact visit"}</p>
+          <JobsButton type="button" disabled={pending || locked || (requiresVisit && !selected)} onClick={() => void confirm()}>Confirm</JobsButton>
           <p className={flowHint}>{bookingSaveHint({ kind: "cancel", testJob, calendar, mail })}</p>
         </div>
       ) : null}

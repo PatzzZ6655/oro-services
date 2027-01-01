@@ -21,6 +21,7 @@ export type CalendarCard = {
   kind: "visit" | "google";
   company: "emoro" | "emporo" | "personal" | "reminder";
   own?: boolean;
+  workflowProtected?:boolean;
   eventId?: string;
   reminderCalendar?: "reminders" | "emoro" | "emporo";
   note?: string;

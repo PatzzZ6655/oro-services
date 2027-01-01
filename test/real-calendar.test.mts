@@ -66,6 +66,7 @@ test("a real booking saves the visit and Notion date only when the new flag is o
   const notion: string[] = [];
   const google: string[] = [];
   const query = (async (text: string) => {
+    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
     sql.push(text);
     if (text.includes("job_tenants")) return [{ phone: "0411111111" }] as never[];
     if (text.includes("tenant_chases")) return [] as never[];
@@ -153,6 +154,7 @@ test("the scheduled sync reports create, update, and claim, and writes only when
   ];
   const methods: string[] = [];
   const query = (async (text: string) => {
+    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
     if (text.includes("FROM platform.jobs")) return rows as never[];
     return [] as never[];
   }) as Query;
@@ -202,6 +204,7 @@ test("the scheduled sync reports create, update, and claim, and writes only when
 test("the copy sync stores the calendar event id on the job and on visit 1", async () => {
   const sql: { text: string; params: unknown[] }[] = [];
   const query = (async (text: string, params: unknown[] = []) => {
+    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
     sql.push({ text, params });
     if (text.includes("sync_state") && text.startsWith("SELECT")) return [] as never[];
     return [] as never[];
@@ -228,6 +231,7 @@ test("the copy sync stores the calendar event id on the job and on visit 1", asy
 test("the date range is applied in SQL and every later page is read", async () => {
   const offsets: number[] = [];
   const query = (async (text: string, params: unknown[] = []) => {
+    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
     assert.match(text, /substring\(COALESCE\(j\.scheduled_at/);
     assert.equal(params[0], "2026-12-08");
     assert.equal(params[1], "2026-12-22");
@@ -264,6 +268,7 @@ test("a failed Notion write is reported, the copy keeps the event id, and the ne
   let notionFails = true;
   const row = { notion_id: "job-new", business: "emoro", address: "9 Hill Court", scheduled_at: "2026-12-10T15:00:00+11:00", priority: "", google_calendar_event_id: "", phones: "0433000000", names: "Pat" };
   const query = (async (text: string) => {
+    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
     sql.push(text);
     if (text.includes("FROM platform.jobs")) return [row] as never[];
     if (text.includes("google_calendar_event_id = $2")) row.google_calendar_event_id = "evt-made";

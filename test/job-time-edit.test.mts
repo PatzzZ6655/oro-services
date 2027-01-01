@@ -66,6 +66,7 @@ function edit(next: JobFields, eventId = "") {
 function queryFor(next: JobFields, eventId = ""): Query {
   let saved = false;
   return async (text) => {
+    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
     if (text.includes("SELECT scheduled_at")) {
       if (!saved) return [{ ...oldTimes, google_calendar_event_id: eventId }] as never[];
       return [{
@@ -138,6 +139,7 @@ test("a booked time change is planned from the time stored before the save", asy
       waitingTime: "",
     });
     const unchanged = await recordJobEdit(edit(same), (async (text: string) => {
+      if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
       if (text.includes("SELECT scheduled_at")) return [{ ...oldTimes, scheduled_at: "2026-12-08T10:00" }] as never[];
       return [];
     }) as Query, testBranchId);

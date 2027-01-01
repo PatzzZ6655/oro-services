@@ -452,6 +452,7 @@ export function CalendarScreen() {
   }
 
   function menuFromCard(card: CalendarCard): CalendarMenuJob | null {
+    if(card.workflowProtected)return null;
     return calendarMenuJob({
       jobHref: card.jobHref,
       address: card.address,
@@ -775,7 +776,7 @@ function holidayLine(holidays: HolidayMark[], day: string): string {
 }
 
 function cardDrag(card: CalendarCard): boolean {
-  return card.kind === "visit" || card.own === true;
+  return !card.workflowProtected&&(card.kind === "visit" || card.own === true);
 }
 
 function Agenda({ days, cards, weather, holidays, picked, onOpen, onMenu, menuFromCard, onDrag, onDay, onDrop }: { days: string[]; cards: CalendarCard[]; weather: DayWeather[]; holidays: HolidayMark[]; picked: string; onOpen: (card: CalendarCard) => void; onMenu: (job: CalendarMenuJob) => void; menuFromCard: (card: CalendarCard) => CalendarMenuJob | null; onDrag: (event: DragEvent<HTMLElement>, card: CalendarCard) => void; onDay: (day: string) => void; onDrop: (day: string, event: DragEvent<HTMLElement>, timed: boolean) => void }) {

@@ -1,3 +1,4 @@
+import {operationalWorkLabel,type OperationalDisplay} from "@/lib/platform/workflow/display";
 import { bouncedStepLabel, skippedStepLabel } from "@/lib/intro-chip";
 import { todoDepartLabel, todoLeaveLabel } from "@/lib/job-action-hints";
 import { mapStatus } from "@/lib/job-status/map";
@@ -18,6 +19,8 @@ import type { QuoteProgress, InvoiceProgress } from "@/lib/jobs-app/financial-pr
 export type { QuoteProgress, InvoiceProgress } from "@/lib/jobs-app/financial-progress";
 
 export type JobStepFacts = {
+  /** Only from the authenticated relational read projection. */
+  operationalWorkflow?:OperationalDisplay;
   status?: string;
   createdAt?: string;
   introStatus?: string;
@@ -413,6 +416,10 @@ function waitingWorkStage(facts: JobStepFacts): boolean {
 
 /** One primary button, then the checklist. A step with no working link is not the button. */
 export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextView {
+  if(facts.operationalWorkflow){
+    const display=facts.operationalWorkflow;
+    return {action:null,items:[],stage:operationalWorkLabel(display),notice:display.nextLabel};
+  }
   const steps = stepsFor(facts, links).map((step) => {
     const reopen = facts.statusStepMode === "redo" && step.done && stepIsAfterStatus(step.id, facts.status ?? "");
     return reopen ? { ...step, done: false, skipped: false, when: "" } : step;
@@ -532,6 +539,13 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
   const at = now.getTime();
   const rows: TodoRow[] = [];
   for (const job of jobs) {
+    if(job.operationalWorkflow){
+      if(job.operationalWorkflow.needsAction){
+        const view=jobNextView(job,linksFor(job));
+        rows.push({jobId:job.jobId,business:job.business,address:job.address||job.title||"Job",tenant:jobContactLine(job),label:job.operationalWorkflow.nextLabel,href:`/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,createdAt:text(job.createdAt),stage:view.stage});
+      }
+      continue;
+    }
     const recent = at - createdMs(job.createdAt, at) <= stuckContactWaitMs;
     if (/^cancelled$/i.test(text(job.status)) && !recent) continue;
     if (todoClosed(job.status) && !/^cancelled$/i.test(text(job.status))) continue;
@@ -587,7 +601,7 @@ export const deskPatStepIds = ["intro", "book", "depart", "photos", "leave", "co
 export type DeskPatStepId = (typeof deskPatStepIds)[number];
 
 export type DeskStepItem = {
-  id: DeskPatStepId;
+  id: DeskPatStepId|"workflow";
   label: string;
   text: string;
   skipped: boolean;
@@ -608,6 +622,7 @@ function deskCatchUpHref(id: DeskPatStepId, links: JobStepLinks): string {
 
 /** Desktop Steps column and drawer. Dates stay on the facts; the UI does not show them. */
 export function deskStepItems(facts: JobStepFacts, links: JobStepLinks = jobStepLinks({ jobId: "job", business: "emoro" })): DeskStepItem[] {
+  if(facts.operationalWorkflow)return [{id:"workflow",label:"Workflow",text:facts.operationalWorkflow.nextLabel,skipped:false,href:""}];
   const view = jobNextView(facts, links);
   return view.items.flatMap((item): DeskStepItem[] => {
     if (!deskPatStep(item.id)) return [];
