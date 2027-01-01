@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import type { Query } from "@/lib/jobs/queries";
 import type { TodayJob } from "@/lib/jobs-app/types";
 import { assertShadowBranch, testBranchId } from "@/lib/platform/automations/types";
@@ -81,7 +82,7 @@ export async function saveTodayDiffs(day: string, diffs: readonly TodayDiff[], q
   } catch {
     return;
   }
-  await opened.query(ensureSql);
+  if(!await runtimeSchemaVerified(opened.query,"todayDiff"))await opened.query(ensureSql);
   for (const diff of diffs) {
     await opened.query(
       `INSERT INTO platform.today_diffs (id, day, kind, business, job_id, address, native_value, make_value)
@@ -97,7 +98,7 @@ export function diffFailureText(error: unknown): string {
 
 /** Creates the log table when it is missing, then reads. The last few Melbourne days, newest first. */
 export async function listTodayDiffs(query: Query, days: number): Promise<TodayDiffRow[]> {
-  await query(ensureSql);
+  if(!await runtimeSchemaVerified(query,"todayDiff"))await query(ensureSql);
   const span = Math.min(31, Math.max(1, Math.floor(days) || 7));
   const rows = await query<{ day: string | Date; kind: string; business: string; job_id: string; address: string; native_value: string; make_value: string; at: string | Date }>(
     `SELECT day::text AS day, kind, business, job_id, address, native_value, make_value, at

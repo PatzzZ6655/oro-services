@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2Runtime,assertN2LegacyJobAction} from "@/lib/platform/cutover/n2-runtime";
 import { applyCalendarPlan } from "@/lib/platform/calendar/write";
 import { jobDetailStoredText, type JobDetails } from "@/lib/jobs-app/job-details";
@@ -81,7 +82,7 @@ async function guard(query: Query | null, branchId: string): Promise<{ ok: true;
     return { ok: false, reason: "Shadow runs only use the platform test branch." };
   }
   if (branchId !== testBranchId) return { ok: false, reason: "Shadow runs only use the platform test branch." };
-  for (const statement of ensureSql) await query(statement);
+  if(!await runtimeSchemaVerified(query,"shadowRecord"))for (const statement of ensureSql) await query(statement);
   return { ok: true, query };
 }
 

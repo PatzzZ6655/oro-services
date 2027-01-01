@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { closedJobStatuses, type AccessChoice, type JobTypeChoice } from "@/lib/jobs-app/new-job-setup";
@@ -24,6 +25,7 @@ function compact(id: string): string {
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"jobLink"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/040_parent_job.sql"), "utf8");
   for (const statement of sqlStatements(source)) {
     if (statement.trim()) await query(statement);

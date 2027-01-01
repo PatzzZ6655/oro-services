@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -30,6 +31,7 @@ const openSql = `SELECT d.job_id, d.departed_at, COALESCE(j.business, '') AS bus
 async function copyQuery(): Promise<Query | null> {
   const opened = await openBillingQuery();
   if (!opened || opened.branch === productionBranchId || opened.branch !== testBranchId) return null;
+  if(await runtimeSchemaVerified(opened.query,"openDeparture"))return opened.query;
   for (const file of ["029_departures.sql", "030_leaves.sql", "041_flow_skips.sql"]) {
     const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
     for (const statement of sqlStatements(source)) {

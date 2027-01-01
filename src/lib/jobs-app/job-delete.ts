@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2Runtime,assertN2LegacyJobAction} from "@/lib/platform/cutover/n2-runtime";
 import type { Query } from "@/lib/jobs/queries";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
@@ -39,8 +40,10 @@ export async function openJobDeleteQuery(): Promise<Query | null> {
 }
 
 async function neonJobRow(query: Query, jobId: string): Promise<{ notionId: string; createdAt: string; native: boolean; inactive: boolean; business: string } | null> {
-  await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`).catch(() => undefined);
-  await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS native_source text`).catch(() => undefined);
+  if(!await runtimeSchemaVerified(query,"jobDelete")){
+    await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`).catch(() => undefined);
+    await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS native_source text`).catch(() => undefined);
+  }
   const forms = idForms(jobId);
   const rows = await query<{ notion_id: string; notion_created_at: string | Date | null; native_source: string | null; inactive: boolean | null; business: string }>(
     `SELECT notion_id, notion_created_at, native_source, inactive, business
@@ -62,7 +65,7 @@ async function neonJobRow(query: Query, jobId: string): Promise<{ notionId: stri
 }
 
 async function markNeonJobInactive(query: Query, business: Business, jobId: string): Promise<boolean> {
-  await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`).catch(() => undefined);
+  if(!await runtimeSchemaVerified(query,"jobDelete"))await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false`).catch(() => undefined);
   const forms = idForms(jobId);
   const rows = await query<{ notion_id: string }>(
     `UPDATE platform.jobs

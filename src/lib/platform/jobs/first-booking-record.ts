@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { revalidateTag } from "next/cache";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,9 +76,11 @@ async function saveFirstBookingCopy(input: {
 }): Promise<void> {
   const opened = await openBillingQuery();
   if (!opened || opened.branch !== testBranchId) return;
-  const source = readFileSync(join(process.cwd(), "db/migrations/032_first_booking_sms.sql"), "utf8");
-  for (const statement of sqlStatements(source)) {
-    if (statement.trim()) await opened.query(statement);
+  if(!await runtimeSchemaVerified(opened.query,"firstBooking")){
+    const source = readFileSync(join(process.cwd(), "db/migrations/032_first_booking_sms.sql"), "utf8");
+    for (const statement of sqlStatements(source)) {
+      if (statement.trim()) await opened.query(statement);
+    }
   }
   if (input.changed) {
     await opened.query(

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
@@ -17,6 +18,7 @@ const columnSql = [
 ];
 
 export async function ensureFollowColumns(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"followUp"))return;
   for (const statement of columnSql) await query(statement);
 }
 
@@ -84,7 +86,7 @@ export async function restoreFollowUp(jobId: string, query: Query | null, branch
 }
 
 export async function loadFollowFlags(query: Query): Promise<string[]> {
-  await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`);
+  if(!await runtimeSchemaVerified(query,"followUp"))await query(`ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS needs_follow_up boolean NOT NULL DEFAULT false`);
   const rows = await query<{ id: string }>(`SELECT notion_id AS id FROM platform.jobs WHERE needs_follow_up = true`);
   return rows.map((row) => row.id);
 }

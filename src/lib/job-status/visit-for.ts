@@ -1,3 +1,5 @@
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Query } from "@/lib/jobs/queries";
@@ -65,6 +67,7 @@ function storedVisit(row: VisitQueryRow, columns: boolean): StoredVisitRow | nul
 
 /** Adds the visit-for columns. A failed alter leaves the old table in place. */
 export async function ensureVisitForColumns(query: Query): Promise<boolean> {
+  if(await runtimeSchemaVerified(query,"visitFor"))return true;
   try {
     const source = readFileSync(join(process.cwd(), "db/migrations/041_visit_for.sql"), "utf8");
     for (const statement of source.split(";").map((part) => part.trim()).filter(Boolean)) {
@@ -83,7 +86,8 @@ export async function loadStoredVisits(query: Query, jobId: string): Promise<{ v
     try {
       const listed = await query<VisitQueryRow>(visitSelect, [jobId]);
       return { visits: listed.flatMap((row) => { const visit = storedVisit(row, true); return visit ? [visit] : []; }), columns: true };
-    } catch {
+    } catch (error) {
+      if(neonOnlyOn())throw error;
       /* The alter reported success but the columns are not readable. */
     }
   }

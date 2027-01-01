@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -5,6 +6,7 @@ import { sqlStatements, type Query } from "@/lib/jobs/queries";
 import { dismissalKey, type MuteClaim } from "@/lib/platform/aftercare/mute";
 
 export async function ensureDismissals(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"dismiss"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/041_missed_step_dismiss.sql"), "utf8");
   for (const statement of sqlStatements(source)) {
     if (statement.trim()) await query(statement);

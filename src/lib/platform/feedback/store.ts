@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import type { Query } from "@/lib/jobs/queries";
 import { productionBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
 import { feedbackKind, rowKind, scoreKind, type FeedbackBusiness } from "@/lib/platform/feedback/copy";
@@ -91,6 +92,7 @@ function refused(branchId: string): string {
 }
 
 export async function ensureFeedbackTable(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"feedback"))return;
   await query(tableSql);
   await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS follow_plan text NOT NULL DEFAULT ''`);
   await query(`ALTER TABLE platform.feedback ADD COLUMN IF NOT EXISTS score integer`);

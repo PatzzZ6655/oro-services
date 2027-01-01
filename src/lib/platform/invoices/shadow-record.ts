@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { productionBranchId, testBranchId, assertShadowBranch } from "@/lib/platform/automations/types";
 import type { Query } from "@/lib/jobs/queries";
 
@@ -23,8 +24,10 @@ export async function recordShadowInvoice(row: ShadowRow, query: Query | null, b
     return { recorded: false, reason: "Shadow runs only use the platform test branch." };
   }
   if (branchId !== testBranchId) return { recorded: false, reason: "Shadow runs only use the platform test branch." };
-  await query(`ALTER TABLE platform.invoice_versions ADD COLUMN IF NOT EXISTS job_id text`);
-  await query(`ALTER TABLE platform.invoice_versions ADD COLUMN IF NOT EXISTS bas_reported boolean NOT NULL DEFAULT false`);
+  if(!await runtimeSchemaVerified(query,"invoiceVersions")){
+    await query(`ALTER TABLE platform.invoice_versions ADD COLUMN IF NOT EXISTS job_id text`);
+    await query(`ALTER TABLE platform.invoice_versions ADD COLUMN IF NOT EXISTS bas_reported boolean NOT NULL DEFAULT false`);
+  }
   await query(
     `INSERT INTO platform.invoice_versions (number, revision, business, amount, reason, kind, job_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7)

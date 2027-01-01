@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime,type N2HoldObservation,type N2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,6 +71,7 @@ function ensureSql(): string[] {
 }
 
 export async function ensurePmReviewTable(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"pmReview"))return;
   for (const statement of ensureSql()) await query(statement);
   await query(`ALTER TABLE platform.pm_review_emails ADD COLUMN IF NOT EXISTS to_address text NOT NULL DEFAULT ''`);
 }

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -226,6 +227,7 @@ export async function loadLeaveFacts(business: Business, jobId: string, fetchImp
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"leave"))return;
   for (const file of ["030_leaves.sql", "035_leave_photo_links.sql"]) {
     const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
     for (const statement of sqlStatements(source)) await query(statement);

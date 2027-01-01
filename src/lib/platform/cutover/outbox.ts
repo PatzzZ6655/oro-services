@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { openN2Runtime,n2BackupHeld } from "./n2-runtime";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ export type OutboxRow = {
 };
 
 export async function ensureBackupSchema(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"backup"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/046_notion_backup_outbox.sql"), "utf8");
   for (const statement of sqlStatements(source)) {
     if (!statement.trim()) continue;

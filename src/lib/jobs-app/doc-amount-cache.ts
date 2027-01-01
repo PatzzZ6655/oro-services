@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import type { Query } from "@/lib/jobs/queries";
 import { openBillingQuery } from "@/lib/platform/billing/quote-store";
 import { assertShadowBranch, testBranchId } from "@/lib/platform/automations/types";
@@ -56,7 +57,7 @@ async function cacheQuery(): Promise<Query | null> {
 async function ensureTable(query: Query): Promise<boolean> {
   if (ensured) return true;
   try {
-    await query(documentAmountCacheTableSql);
+    if(!await runtimeSchemaVerified(query,"docAmount"))await query(documentAmountCacheTableSql);
     ensured = true;
     return true;
   } catch {
