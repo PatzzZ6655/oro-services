@@ -18,7 +18,7 @@ function mock(tamper=false){
  const fetchImpl=(async(url,init)=>{
   const u=String(url),isTemplate=u.includes(templateId);
   if(u.includes("/copy?")){assert.ok(isTemplate);copies++;return Response.json({id:copyId,name});}
-  if(u.includes(":batchUpdate")){assert.ok(u.includes(copyId)&&!isTemplate);const b=JSON.parse(String(init?.body));assert.equal(b.writeControl.requiredRevisionId,"fixture-rev-"+rev);for(const r of b.requests){const x=r.replaceAllText;if(x)text=text.split(x.containsText.text).join(x.replaceText);}rev++;writes++;if(tamper)text=text.replace("Estimated Total (incl. GST): $ 110","Estimated Total (incl. GST): $ 111");return Response.json({});}
+  if(u.includes(":batchUpdate")){assert.ok(u.includes(copyId)&&!isTemplate);const b=JSON.parse(String(init?.body));assert.equal(b.writeControl.requiredRevisionId,"fixture-rev-"+rev);for(const r of b.requests){const x=r.replaceAllText;if(x)text=text.split(x.containsText.text).join(x.replaceText);}rev++;writes++;if(tamper)text=text.replace("Estimated Total (incl. GST): $ 120","Estimated Total (incl. GST): $ 121");return Response.json({});}
   if(u.includes("drive/v3/files/"))return Response.json({id:isTemplate?templateId:copyId,name:isTemplate?"Fixture original":name,mimeType:"application/vnd.google-apps.document",trashed:false,parents:isTemplate?["fictional-template-folder"]:[quoteWordFolder.emoro],version:"42"});
   if(u.includes("docs.googleapis.com"))return Response.json({documentId:isTemplate?templateId:copyId,title:isTemplate?"Fixture original":name,revisionId:"fixture-rev-"+(isTemplate?0:rev),body:{content:(isTemplate?blank:text).split("\n").map(content=>({paragraph:{elements:[{textRun:{content:content+"\n"}}]}}))}});
   throw Error("Unapproved provider method");
