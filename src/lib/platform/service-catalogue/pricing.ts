@@ -67,6 +67,7 @@ function priceTimedGroup(
   items: readonly ServiceCatalogueItem[],
   onSiteMinutes: number,
   trade: Extract<TradeCategory, "plumbing" | "handyman">,
+  combinedWithPlumbing = false,
 ): { lines: InvoiceLine[]; billedMinutes: number } {
   if (items.length === 0) return { lines: [], billedMinutes: 0 };
 
@@ -74,7 +75,16 @@ function priceTimedGroup(
   const billedMinutes = roundUpToIncrement(onSiteMinutes, increment);
   if(items.some(item=>item.actualTimeOnly===true)){
     const first=items[0]!;
-    if(trade!=="handyman"||first.additionalRateExGstCents===null||items.some(item=>item.actualTimeOnly!==true||item.includedMinutes!==increment||item.incrementMinutes!==increment||item.additionalRateExGstCents!==first.additionalRateExGstCents||item.standardRateExGstCents!==item.additionalRateExGstCents||item.additionalRateIncGstCents!==undefined||item.gstApplicable!==first.gstApplicable))throw new Error("Incompatible actual-time tariffs. Review separately.");
+    if(trade!=="handyman"||first.additionalRateExGstCents===null||items.some(item=>item.actualTimeOnly!==true||item.includedMinutes!==increment||item.incrementMinutes!==increment||item.additionalRateExGstCents!==first.additionalRateExGstCents||item.standardRateExGstCents!==item.additionalRateExGstCents||item.additionalRateIncGstCents!==undefined||item.gstApplicable!==first.gstApplicable||item.standaloneMinimum?.includedMinutes!==first.standaloneMinimum?.includedMinutes||item.standaloneMinimum?.standardRateExGstCents!==first.standaloneMinimum?.standardRateExGstCents))throw new Error("Incompatible actual-time tariffs. Review separately.");
+    const standalone=first.standaloneMinimum;
+    if(standalone&&(!Number.isSafeInteger(standalone.includedMinutes)||standalone.includedMinutes<increment||standalone.includedMinutes%increment!==0||!Number.isSafeInteger(standalone.standardRateExGstCents)||standalone.standardRateExGstCents<(standalone.includedMinutes/increment)*first.additionalRateExGstCents))throw new Error("Invalid standalone minimum.");
+    if(standalone&&!combinedWithPlumbing){
+      const minimum=line({kind:"handyman_labour",tradeCategory:trade,label:`Handyman Labour (standalone, first ${standalone.includedMinutes} mins minimum)`,amountExGstCents:standalone.standardRateExGstCents,gstApplicable:first.gstApplicable});
+      const extraMinutes=Math.max(0,billedMinutes-standalone.includedMinutes);
+      const lines=[minimum];
+      if(extraMinutes>0)lines.push(line({kind:"additional_time",tradeCategory:trade,label:`Additional Handyman Time (${extraMinutes} mins @ $${centsToDollarString(first.additionalRateExGstCents)} / ${increment} min${first.gstApplicable?" ex GST":""})`,amountExGstCents:(extraMinutes/increment)*first.additionalRateExGstCents,gstApplicable:first.gstApplicable}));
+      return {billedMinutes,lines};
+    }
     return {billedMinutes,lines:[line({kind:"handyman_labour",tradeCategory:trade,label:`Handyman Labour (${billedMinutes} mins @ $${centsToDollarString(first.additionalRateExGstCents)} / ${increment} min${first.gstApplicable?" ex GST":""})`,amountExGstCents:(billedMinutes/increment)*first.additionalRateExGstCents,gstApplicable:first.gstApplicable})]};
   }
   const primary = pickPrimary(items);
@@ -182,10 +192,10 @@ export function quoteIndicativeRange(item: ServiceCatalogueItem): IndicativeRang
 
 /**
  * Deterministic visit pricing.
- * Same-visit plumbing (or handyman) tasks keep each minimum on the invoice,
- * then add extra 15-minute time and a combined-work discount so the net labour
- * equals the highest minimum plus total on-site increments.
- * Handyman time is never mixed into plumbing increments.
+ * Compatible legacy timed groups retain task minimums and the duplicate-minimum
+ * credit. Versioned handyman tariffs use one standalone minimum or one actual
+ * time line when combined with a plumbing attendance. Independent dispatches
+ * must be entered as separate attendances. Handyman time is never mixed into plumbing increments.
  */
 export function priceVisit(input: PriceVisitInput): PriceVisitResult {
   const catalogue = input.catalogue ?? defaultServiceCatalogue;
@@ -215,7 +225,7 @@ export function priceVisit(input: PriceVisitInput): PriceVisitResult {
     billedPlumbingMinutes = priced.billedMinutes;
   }
   if (handyman.length > 0) {
-    const priced = priceTimedGroup(handyman, timedMinutes(input, "handyman", mixedTimed), "handyman");
+    const priced = priceTimedGroup(handyman, timedMinutes(input, "handyman", mixedTimed), "handyman", mixedTimed);
     lines.push(...priced.lines);
     billedHandymanMinutes = priced.billedMinutes;
   }

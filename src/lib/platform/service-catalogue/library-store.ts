@@ -51,6 +51,12 @@ export function validatedRate(value:unknown,row:Pick<ServiceVersion,"orgId"|"ser
      if(s.actualTimeOnly!==true||row.trade!=="handyman"||includedMinutes!==incrementMinutes||service.standardRateExGstCents!==service.additionalRateExGstCents||service.additionalRateIncGstCents!==undefined)throw new Error("Invalid actual-time tariff.");
      service.actualTimeOnly=true;
    }
+   if(s.standaloneMinimum!==undefined){
+     const standalone=object(s.standaloneMinimum);
+     const duration=integer(standalone.includedMinutes,incrementMinutes,1440), amount=integer(standalone.standardRateExGstCents,1);
+     if(service.actualTimeOnly!==true||duration%incrementMinutes!==0||amount<(duration/incrementMinutes)*service.additionalRateExGstCents!)throw new Error("Invalid standalone minimum.");
+     service.standaloneMinimum={includedMinutes:duration,standardRateExGstCents:amount};
+   }
    return {kind:"timed",service};
  }
  throw new Error("Unsupported rate type.");
@@ -79,7 +85,7 @@ export function buildInitialInternalLibrarySeed(effectiveDate:string,approvedBy:
   ...structuredClone(row),version:1,effectiveFrom:effectiveDate,public:false,approvedBy,approvalRef,
   source:row.rate.kind==="quote_required"?"Internal service category only; no standard price approved":
     row.serviceId==="emp-plumb-general-first-hour"?"Owner-confirmed ordinary plumbing tariff; initial private library":
-    row.rate.kind==="timed"&&row.rate.service.actualTimeOnly?"Owner-confirmed handyman actual-time tariff; initial private library":
+    row.rate.kind==="timed"&&row.rate.service.actualTimeOnly?"Owner-confirmed handyman standalone and combined tariff; initial private library":
     "Existing catalogue rate copied into initial private library",
  })).sort((a,b)=>a.serviceId.localeCompare(b.serviceId));
 }

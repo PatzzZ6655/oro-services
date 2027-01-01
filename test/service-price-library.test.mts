@@ -156,7 +156,7 @@ test("document preflight forbids existing/staged/different reviewed prices; no r
  const input={identity,selection,reviewHash:reviewed.reviewHash,invoiceType:"general"};
  const prior={quotes:0,invoices:0,other:0};
  const plan=prepareCatalogueDocument(input,initialServiceVersions,prior);
- assert.equal(plan.snapshot.totalIncGstCents,8800);
+ assert.equal(plan.snapshot.totalIncGstCents,11000);
  assert.throws(()=>prepareCatalogueDocument({...input,invoiceType:"stage1"},initialServiceVersions,prior));
  assert.throws(()=>prepareCatalogueDocument(input,initialServiceVersions,{...prior,quotes:1}));
  assert.throws(()=>prepareCatalogueDocument({...input,existingDocId:"fixture"},initialServiceVersions,prior));
@@ -271,7 +271,7 @@ test("stock selling price and non-stock procurement are classified, billed separ
  const r=priceLibrarySelection(selection);
  assert.equal(r.lines.find(x=>x.label==="Stock materials supplied")?.amountExGstCents,1500);
  assert.equal(r.lines.find(x=>x.label.startsWith("Non-stock materials supplied"))?.amountExGstCents,2600);
- assert.equal(r.totalIncGstCents,13310);
+ assert.equal(r.totalIncGstCents,15510);
  assert.equal(priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,stockMaterialPriceExGstCents:0,nonStockMaterialCostExGstCents:500}]}).lines.find(x=>x.label.startsWith("Non-stock materials supplied"))?.amountExGstCents,650);
  assert.throws(()=>priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,materialsCostExGstCents:2000}]}),/not both/);
  assert.throws(()=>priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,nonStockMaterialCostExGstCents:-1}]}),/Invalid rate/);
@@ -287,9 +287,9 @@ test("versioned customer Price List explains minimum, access, non-stock procurem
  assert.doesNotMatch(JSON.stringify(view),/internal only|source_ref|serviceId|CostExGstCents/);
  const prices=view.businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).map(i=>i.wording).join("\n");
  assert.match(prices,/\$150\.00 incl\. GST.*\$30\.00 incl\. GST/);
- assert.match(prices,/\$22\.00 incl\. GST.*\$88\.00\/hour.*no first-hour minimum/);
+ assert.match(prices,/\$110\.00 incl\. GST first 60 minutes.*\$22\.00 incl\. GST.*\$88\.00\/hour.*no separate minimum for combined work/);
  assert.match(prices,/\$330\.00 incl\. GST.*\$33\.00 incl\. GST/);
- assert.match(copy,/same worker’s time is not counted twice/);
+ assert.match(copy,/same worker’s time is never counted twice/);
  assert.doesNotMatch(prices,/ex GST/);
 });
 
@@ -298,7 +298,8 @@ test("new live material selection rejects unclassified legacy input without chan
  const identity={orgId:base.orgId,business:base.billingEntity,jobId:"fixture-job",documentKind:"general_invoice" as const,asOf:base.asOf};
  const legacy={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,materialsCostExGstCents:2000}]};
  assert.throws(()=>requireClassifiedLiveMaterials(identity,legacy),/Classify/);
- assert.equal(priceLibrarySelection(legacy).totalIncGstCents,11660);
+ assert.equal(priceLibrarySelection({...legacy,asOf:"2026-12-31"}).totalIncGstCents,11660);
+ assert.equal(priceLibrarySelection(legacy).totalIncGstCents,13860);
  assert.doesNotThrow(()=>requireClassifiedLiveMaterials(identity,{...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,nonStockMaterialCostExGstCents:2000}]}));
 });
 
@@ -319,27 +320,33 @@ test("first private seed has one real effective version per service, no old date
  assert.equal(priceLibrarySelection({...base,asOf:day,attendances:[{attendanceId:"fixture",serviceIds:[general.serviceId],plumbingMinutes:45}]},rows).totalIncGstCents,18000);
 });
 
-test("handyman charges actual 15-minute increments without a first-hour minimum",()=>{
+test("standalone handyman minimum, combined actual time and no duplicate minimum",()=>{
  const hardware="emb-handy-door-hardware",general="emp-plumb-general-first-hour";
  const calc=(minutes:number,ids=[handy],date="2027-01-01")=>priceLibrarySelection({...base,asOf:date,attendances:[{attendanceId:"fixture",serviceIds:ids,handymanMinutes:minutes}]});
- for(const [minutes,expected] of [[1,2200],[15,2200],[16,4400],[30,4400],[45,6600],[60,8800],[61,11000],[120,17600]])assert.equal(calc(minutes!).totalIncGstCents,expected);
- const combined=calc(30,[handy,hardware]);
- assert.equal(combined.totalIncGstCents,4400);
- assert.equal(combined.lines.length,1);
- assert.equal(combined.selectedVersions.length,2);
- assert.match(combined.lines[0]!.label,/Handyman Labour.*30 mins/);
- assert.doesNotMatch(combined.lines[0]!.label,/minimum/i);
+ for(const [minutes,expected] of [[1,11000],[15,11000],[16,11000],[30,11000],[45,11000],[60,11000],[61,13200],[120,19800]])assert.equal(calc(minutes!).totalIncGstCents,expected);
+ const standalone=calc(30,[handy,hardware]);
+ assert.equal(standalone.totalIncGstCents,11000);
+ assert.equal(standalone.lines.length,1);
+ assert.equal(standalone.selectedVersions.length,2);
+ assert.match(standalone.lines[0]!.label,/Handyman Labour.*60 mins minimum/);
  assert.equal(calc(15,[handy],"2026-12-31").totalIncGstCents,8800);
  const mixed=priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[general,handy,hardware],plumbingMinutes:30,handymanMinutes:30}]});
  assert.equal(mixed.totalIncGstCents,19400);
  assert.equal(mixed.subtotalExGstCents,17636);
  assert.equal(mixed.gstCents,1764);
+ assert.equal(mixed.lines.filter(l=>l.label.includes("Handyman Labour")).length,1);
+ assert.doesNotMatch(mixed.lines.find(l=>l.label.includes("Handyman Labour"))!.label,/minimum/i);
+ const independent=priceLibrarySelection({...base,attendances:[{attendanceId:"plumbing",serviceIds:[general],plumbingMinutes:30},{attendanceId:"handyman",serviceIds:[handy],handymanMinutes:30}]});
+ assert.equal(independent.totalIncGstCents,26000);
+ for(const [minutes,expected] of [[15,17200],[30,19400],[60,23800],[75,26000]])assert.equal(priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[general,handy],plumbingMinutes:30,handymanMinutes:minutes!}]}).totalIncGstCents,expected);
  const row=initialServiceVersions.find(v=>v.serviceId===handy&&v.version===2)!;
  const stored=validatedVersion({...row,approvedBy:"fixture",approvalRef:"fixture"});
  assert.equal(stored.rate.kind,"timed");
  if(stored.rate.kind!=="timed")throw Error("Expected actual-time tariff");
  const storedRate=stored.rate;
  assert.equal(storedRate.service.actualTimeOnly,true);
+ assert.deepEqual(storedRate.service.standaloneMinimum,{includedMinutes:60,standardRateExGstCents:10000});
+ assert.throws(()=>validatedVersion({...stored,rate:{...storedRate,service:{...storedRate.service,standaloneMinimum:{includedMinutes:60,standardRateExGstCents:1000}}}}),/standalone minimum/);
  assert.throws(()=>validatedVersion({...stored,rate:{...storedRate,service:{...storedRate.service,includedMinutes:60}}}),/actual-time/);
  const first=initialServiceVersions.find(v=>v.serviceId===handy&&v.version===1)!;
  const wrong=[...initialServiceVersions.filter(v=>v.serviceId!==handy),first];

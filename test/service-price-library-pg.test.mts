@@ -64,6 +64,9 @@ test("PG16 initial private seed atomically inserts one version for each of 36 se
   assert.deepEqual(rows.sort((a,b)=>a.serviceId.localeCompare(b.serviceId)),records);
   assert.equal(rows.length,36);
   assert.ok(rows.every(r=>r.version===1&&r.effectiveFrom===date&&!r.public));
+  const seedInput={orgId:"oro",billingEntity:"emoro" as const,asOf:date,attendances:[{attendanceId:"fixture",serviceIds:["emb-handy-general-labour"],handymanMinutes:30}],items:[],custom:[]};
+  assert.equal(priceLibrarySelection(seedInput,rows).totalIncGstCents,11000);
+  assert.equal(priceLibrarySelection({...seedInput,attendances:[{attendanceId:"fixture",serviceIds:["emb-handy-general-labour","emp-plumb-general-first-hour"],handymanMinutes:30,plumbingMinutes:30}]},rows).totalIncGstCents,19400);
   await assert.rejects(loadLibraryVersions(d.query,"oro","2027-01-03"),/unavailable or empty/);
   await assert.rejects(runQueryTransaction(d.query,async q=>{for(const row of records)await appendApprovedVersion(q,"oro",row);}),/Invalid version/);
   assert.equal((await loadLibraryVersions(d.query,"oro",date)).length,36);
