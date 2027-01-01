@@ -150,8 +150,10 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
   process.env.JOBS_SESSION_SECRET="isolated-fixture-secret";process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";
   const cookie=JOBS_COOKIE+"="+await signJobsSession("fixture@example.test");
   const post=createWorkflowSchedulePost({storeForActor:a=>relationalWorkflowProof(writerQuery,writer,async(tx,scope)=>{await attestWorkflowPrincipal(tx,writer);await attestWorkflowActor(tx,a,scope)}),resolveActor:(email,business,jobId)=>resolveWorkflowActor(writerQuery,email,business,jobId,scope.orgId)});
-  // Exercise the existing schedule HTTP entry; inject only the dedicated
-  // isolated runtime seam, never production credentials or provider calls.
+  // Exercise the existing schedule HTTP entry outside a Next request context.
+  // Only the framework request-liveness boundary and dedicated isolated runtime
+  // are injected; real authentication, permissions and relational writes remain.
+  t.mock.module("next/server.js",{namedExports:{connection:async()=>{}}});
   t.mock.module(new URL("../src/lib/platform/workflow/runtime.ts",import.meta.url).href,{namedExports:{...workflowRuntime,workflowScheduleRuntime:()=>post}});
   const actualRoute=await import("@/app/jobs/api/schedule/route");
   const payload={mode:"workflow",business:"emoro",jobId:id,notify:false,...book};
