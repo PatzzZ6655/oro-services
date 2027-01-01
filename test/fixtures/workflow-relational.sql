@@ -55,6 +55,19 @@ CREATE TABLE workflow_rel.calendar_intent(
 -- Not a session variable supplied by an HTTP request, and not a second job registry.
 CREATE TABLE workflow_rel.writer_acl(role_name name NOT NULL,org_id text NOT NULL,business text NOT NULL,job_id text NOT NULL,
  PRIMARY KEY(role_name,org_id,business,job_id),FOREIGN KEY(org_id,business,job_id) REFERENCES platform.jobs(wf_org,business,notion_id));
+CREATE TABLE workflow_rel.actor_acl(actor_email text NOT NULL,org_id text NOT NULL,business text NOT NULL,can_edit_visit boolean NOT NULL DEFAULT false, PRIMARY KEY(actor_email,org_id,business));
+-- Membership edits and command admission serialize on one actor/org/entity key.
+CREATE FUNCTION workflow_rel.actor_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND (OLD.actor_email,OLD.org_id,OLD.business) IS DISTINCT FROM (NEW.actor_email,NEW.org_id,NEW.business) THEN RAISE EXCEPTION 'workflow membership identity immutable'; END IF;
+ IF TG_OP='DELETE' THEN
+  PERFORM pg_advisory_xact_lock(hashtextextended('workflow-actor:'||OLD.org_id||':'||OLD.business||':'||OLD.actor_email,0));
+  RETURN OLD;
+ END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('workflow-actor:'||NEW.org_id||':'||NEW.business||':'||NEW.actor_email,0));
+ RETURN NEW;
+END $$;
+CREATE TRIGGER wf_actor_lock BEFORE INSERT OR UPDATE OR DELETE ON workflow_rel.actor_acl FOR EACH ROW EXECUTE FUNCTION workflow_rel.actor_lock();
 CREATE FUNCTION workflow_rel.writer_allowed(org text,biz text,jid text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT EXISTS(SELECT 1 FROM workflow_rel.writer_acl WHERE role_name=current_user AND org_id=org AND business=biz AND job_id=jid)
 $$;

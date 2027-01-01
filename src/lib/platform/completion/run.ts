@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2AutomationGuard,reportN2AutomationHolds,n2ObservationTime,type N2HoldObservation,type N2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,6 +67,7 @@ function headers(secret: string): Record<string, string> {
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"completion"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/031_completion_emails.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
   await query(`ALTER TABLE platform.completion_emails ADD COLUMN IF NOT EXISTS to_address text NOT NULL DEFAULT ''`);

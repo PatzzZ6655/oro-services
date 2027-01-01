@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,6 +55,7 @@ export function departAlerts(visits: readonly DepartVisit[], nowMs: number): Dep
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"departReminder"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/037_depart_reminders.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
 }

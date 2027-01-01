@@ -10,6 +10,7 @@ import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
 import {executeVisitCommand,type WorkflowActor,type VisitCommand} from "@/lib/platform/workflow/authority";
 import {createWorkflowSchedulePost} from "@/lib/platform/workflow/schedule-http";
 import {JOBS_COOKIE,signJobsSession} from "@/lib/jobs-app/session";
+import {attestWorkflowPrincipal,attestWorkflowActor,resolveWorkflowActor} from "@/lib/platform/workflow/runtime-principal";
 import {relationalWorkflowProof} from "./workflow-relational-store";
 test("real relational workflow: existing canonical jobs and visits, scoped non-owner writers, historical hold and authenticated appointment",async()=>{
  const db=await openIsolatedPg({lifecycle:false,migrations:["058_booking_cards.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
@@ -53,6 +54,7 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
    const pool=new pg.Pool({connectionString:url.href,max:3});pool.on("error",()=>undefined);pools.set(role,pool);
   }
   await db.query("INSERT INTO workflow_rel.writer_acl VALUES($1,$2,'emoro',$3)",[writer,scope.orgId,id]);
+  await db.query("INSERT INTO workflow_rel.actor_acl VALUES($1,$2,'emoro',true)",["fixture@example.test",scope.orgId]);
   await db.query(`GRANT USAGE ON SCHEMA platform,workflow_rel TO "${legacy}","${writer}";
    GRANT SELECT ON workflow_rel.writer_acl,platform.job_source_alias,platform.job_source_authority,platform.job_calendar_historical_holds TO "${legacy}","${writer}";
    GRANT SELECT ON platform.jobs,platform.job_visits TO "${legacy}";
@@ -67,6 +69,9 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
    GRANT INSERT ON workflow_rel.visit_item,workflow_rel.visit_history,workflow_rel.receipt,workflow_rel.calendar_intent TO "${writer}";
    ALTER TABLE workflow_rel.writer_acl ENABLE ROW LEVEL SECURITY;
    CREATE POLICY wf_acl_self ON workflow_rel.writer_acl TO "${legacy}","${writer}" USING(role_name=current_user);
+   GRANT SELECT ON workflow_rel.actor_acl TO "${writer}";
+   ALTER TABLE workflow_rel.actor_acl ENABLE ROW LEVEL SECURITY;
+   CREATE POLICY wf_actor_scoped ON workflow_rel.actor_acl TO "${writer}" USING(EXISTS(SELECT 1 FROM workflow_rel.writer_acl a WHERE a.role_name=current_user AND a.org_id=actor_acl.org_id AND a.business=actor_acl.business));
    ALTER TABLE platform.jobs ENABLE ROW LEVEL SECURITY; ALTER TABLE platform.job_visits ENABLE ROW LEVEL SECURITY;
    CREATE POLICY wf_legacy_jobs ON platform.jobs TO "${legacy}" USING(true) WITH CHECK(true);
    CREATE POLICY wf_legacy_visits ON platform.job_visits TO "${legacy}" USING(true) WITH CHECK(true);
@@ -103,6 +108,8 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
   await assert.rejects(asRole(writer,"INSERT INTO platform.job_visits(id,job_id,position,wf_org,wf_business,wf_status,wf_revision,wf_access) VALUES('orphan-visit',$1,1,$2,'emoro','needs_booking',0,'unverified')",[id,scope.orgId]),/atomic work linkage and receipt/);
   assert.equal((await db.query("SELECT id FROM platform.job_visits WHERE id='orphan-visit'")).length,0);
   await assert.rejects(asRole(writer,"UPDATE platform.jobs SET wf_case_revision=1 WHERE notion_id=$1",[id]),/atomic receipt/);
+  await attestWorkflowPrincipal(writerQuery,writer);
+  await assert.rejects(attestWorkflowPrincipal(db.query,writer),/not narrowly privileged/);
   const store=relationalWorkflowProof(writerQuery,writer);
   const actor:WorkflowActor={scope,actorId:"fixture staff",canEditVisit:true};
   const command=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({intentId,expectedAuthorityRevision:2,expectedCaseRevision,change});
@@ -116,12 +123,15 @@ test("real relational workflow: existing canonical jobs and visits, scoped non-o
   assert.equal((await db.query("SELECT * FROM workflow_rel.calendar_intent")).length,0);
   process.env.JOBS_SESSION_SECRET="isolated-fixture-secret";process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";
   const cookie=JOBS_COOKIE+"="+await signJobsSession("fixture@example.test");
-  const post=createWorkflowSchedulePost({store,resolveActor:async(email,business,jobId)=>email==="fixture@example.test"&&business==="emoro"&&jobId===id?actor:null});
+  const post=createWorkflowSchedulePost({storeForActor:a=>relationalWorkflowProof(writerQuery,writer,async(tx,scope)=>{await attestWorkflowPrincipal(tx,writer);await attestWorkflowActor(tx,a,scope)}),resolveActor:(email,business,jobId)=>resolveWorkflowActor(writerQuery,email,business,jobId,scope.orgId)});
   const payload={mode:"workflow",business:"emoro",jobId:id,notify:false,...book};
   const req=(b:unknown)=>new Request("https://fixture.example.test/jobs/api/schedule",{method:"POST",headers:{cookie,origin:"https://fixture.example.test","content-type":"application/json"},body:JSON.stringify(b)});
   const response=await post(req(payload));assert.equal(response.status,200);assert.equal((await response.json()).sends,false);
   assert.equal((await post(req(payload))).status,200);
   assert.equal((await post(req({...payload,business:"emporo"}))).status,403);
+  await db.query("UPDATE workflow_rel.actor_acl SET can_edit_visit=false WHERE actor_email=$1",["fixture@example.test"]);
+  assert.equal((await post(req(payload))).status,403);
+  await db.query("UPDATE workflow_rel.actor_acl SET can_edit_visit=true WHERE actor_email=$1",["fixture@example.test"]);
   await executeVisitCommand(store,actor,command("move",3,{kind:"reschedule",visitId:"fixture-new-visit",expectedVisitRevision:2,date:"2027-01-06",time:"14:30",agreed:false,reason:"New time proposed"}));
   await executeVisitCommand(store,actor,command("cancel",4,{kind:"cancel",visitId:"fixture-new-visit",expectedVisitRevision:3,reason:"Cancelled"}));
   const current=await db.query<{wf_status:string;visit_time:string;wf_revision:number}>("SELECT wf_status,visit_time,wf_revision FROM platform.job_visits WHERE id='fixture-new-visit'");

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,6 +15,7 @@ import {
 } from "@/lib/platform/contacts/mute";
 
 export async function ensureMuteSchema(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"mute"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/043_tenant_mute_and_bounce.sql"), "utf8");
   for (const statement of sqlStatements(source)) {
     if (statement.trim()) await query(statement);

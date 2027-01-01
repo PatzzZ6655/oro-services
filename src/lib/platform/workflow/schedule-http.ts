@@ -8,7 +8,8 @@ type Dependencies={
   /** Canonical job and entity must be resolved on the server using the current
    * authenticated staff account and durable membership, not browser claims. */
   resolveActor:(email:string,business:Business,jobId:string)=>Promise<WorkflowActor|null>;
-  store:WorkflowTransactionStore;
+  store?:WorkflowTransactionStore;
+  storeForActor?:(actor:WorkflowActor)=>WorkflowTransactionStore;
 };
 const identifier=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const revision=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;
@@ -18,7 +19,7 @@ const record=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==="obje
  * The old booking payload is deliberately not inferred or silently converted.
  * This handler is not mounted on a production route until there is a real
  * scoped authority repository and all old writers are fenced. */
-export function createWorkflowSchedulePost({resolveActor,store}:Dependencies){
+export function createWorkflowSchedulePost({resolveActor,store,storeForActor}:Dependencies){
   return async (request:Request):Promise<Response>=>{
     const denied=originDenied(request);if(denied)return denied;
     if(!request.headers.get("origin"))return jobsJson({ok:false,message:"Verify the request origin."},403);
@@ -58,7 +59,9 @@ export function createWorkflowSchedulePost({resolveActor,store}:Dependencies){
     if(!actor||!actor.canEditVisit||actor.scope.legalEntityId!==b.business||actor.scope.jobId!==b.jobId)
       return jobsJson({ok:false,message:"Job scope is not authorised."},403);
     try{
-      const receipt=await executeVisitCommand(store,actor,{intentId:b.intentId,expectedAuthorityRevision:b.expectedAuthorityRevision,expectedCaseRevision:b.expectedCaseRevision,change});
+      const selected=storeForActor?storeForActor(actor):store;
+      if(!selected)throw Error("Workflow storage is not admitted.");
+      const receipt=await executeVisitCommand(selected,actor,{intentId:b.intentId,expectedAuthorityRevision:b.expectedAuthorityRevision,expectedCaseRevision:b.expectedCaseRevision,change});
       return jobsJson({ok:true,receipt:{intentId:receipt.intentId,visitId:receipt.visitId,caseRevision:receipt.caseRevision},sends:false,mailed:false,message:"Visit recorded. No message sent."});
     }catch{
       return jobsJson({ok:false,message:"Visit could not be verified or saved. Refresh and review; do not repeat automatically.",sends:false,mailed:false},409);

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import {openN2AutomationGuard,reportN2AutomationHolds} from "@/lib/platform/cutover/n2-automation";
 import {neonOnlyOn} from "@/lib/platform/cutover/flags";
 import { readFileSync } from "node:fs";
@@ -214,6 +215,7 @@ export function mergeFinishedJobs(copy: readonly MissedJob[], notion: readonly M
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"aftercare"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/036_missed_step_alerts.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
 }

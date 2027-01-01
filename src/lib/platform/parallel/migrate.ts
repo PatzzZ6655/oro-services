@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import {neonOnlyOn} from "@/lib/platform/cutover/flags";
+import {assertLegacyRuntimeSchema} from "./schema-ready";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
 
 const files = [
@@ -28,6 +30,7 @@ const files = [
 /** Additive platform migrations. Refuses any branch except the test branch. */
 export async function applyPlatformMigrations(query: Query, branchId: string, source?: string): Promise<void> {
   assertShadowBranch(branchId);
+  if(neonOnlyOn()){await assertLegacyRuntimeSchema(query);return;}
   const sql = source ?? files.map((file) => readFileSync(join(process.cwd(), "db/migrations", file), "utf8")).join("\n");
   for (const statement of sqlStatements(sql)) {
     if (/\bDROP\b/i.test(statement)) throw new Error("Refusing a migration that drops something.");
