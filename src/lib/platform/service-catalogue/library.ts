@@ -225,9 +225,8 @@ export function priceLibrarySelection(input:PriceSelection,rows:readonly Service
 }
 
 /** Public projection deliberately excludes costs, custom reasons, internal identifiers and snapshots. */
-export function publicServiceRates(rows:readonly ServiceVersion[]){
+export function describeServiceRate(row:ServiceVersion){
  const dollar=(amount:number)=>"$"+centsToDollarString(amount);
- return rows.filter(row=>row.active&&row.public&&row.rate.kind!=="quote_required").map(row=>{
   const rate=row.rate;
   const name=row.name.replace(/\s*\([^)]*minimum\)$/i,"").replace(/\s*\(indicative range[^)]*\)$/i,"");
   let wording:string;
@@ -244,9 +243,11 @@ export function publicServiceRates(rows:readonly ServiceVersion[]){
    wording=`${name} — ${dollar(withGst(rate.rateExGstCents,rate.gstApplicable).amountIncGstCents)} ${rate.gstApplicable?"incl. GST":"GST not applicable"} / ${rate.unit.replace(/_/g," ")}`;
   }else if(rate.kind==="indicative"){
    wording=`${name} — indicative range ${dollar(rate.minIncGstCents)}–${dollar(rate.maxIncGstCents)} incl. GST; confirm the actual price before proceeding.`;
-  }else throw new Error("Unpriced service cannot be published.");
+  }else wording="Quote required — no standard rate.";
   return {name,trade:row.trade,brand:row.catalogueBrand,wording};
- });
+}
+export function publicServiceRates(rows:readonly ServiceVersion[]){
+ return rows.filter(row=>row.active&&row.public&&row.rate.kind!=="quote_required").map(describeServiceRate);
 }
 
 /** Public-facing two-column amount table; no custom reason, raw costs, IDs or source. */

@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {buildInitialInternalLibrarySeed} from "@/lib/platform/service-catalogue/library-store";
+import {buildDraftPriceListPreview,buildVersionedPriceListView} from "@/lib/platform/service-catalogue/versioned-price-list";
+import {describeServiceRate,publicServiceRates} from "@/lib/platform/service-catalogue/library";
+const date="2027-01-01",jobId="a".repeat(32);
+const rows=buildInitialInternalLibrarySeed(date,"fixture owner","fixture approval");
+test("unpublished library preview shares exact rate wording without making records public",()=>{
+ const original=structuredClone(rows);
+ assert.throws(()=>buildVersionedPriceListView(rows,"oro",date),/No published/);
+ const preview=buildDraftPriceListPreview(rows,"oro",date);
+ assert.match(preview.title,/Internal Preview/);
+ assert.match(preview.termsNote,/Not approved for distribution/);
+ assert.equal(preview.businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,6);
+ assert.equal(publicServiceRates(rows).length,0);
+ assert.deepEqual(rows,original);
+ const handyman=rows.find(r=>r.serviceId==="emb-handy-general-labour")!;
+ assert.match(describeServiceRate(handyman).wording,/\$120\.00 incl\. GST first 60 minutes.*\$22\.00 incl\. GST/);
+ assert.match(describeServiceRate(handyman).wording,/Combined with plumbing.*\$88\.00\/hour/);
+ assert.match(describeServiceRate(rows.find(r=>r.rate.kind==="quote_required")!).wording,/Quote required/);
+});
+test("production preview is authenticated, target-checked and read-only; no reusable review hash or live writes",async t=>{
+ const keys=["PLATFORM_NEON_ONLY","PLATFORM_NOTION_EXIT_GUARD_ENABLED","PLATFORM_SERVICE_PRICE_LIBRARY_PREVIEW","PLATFORM_SERVICE_PRICE_LIBRARY_DOCUMENTS_LIVE","PLATFORM_SERVICE_PRICE_LIBRARY_ISOLATED","PLATFORM_SERVICE_PRICE_LIBRARY_DELIVERY"];
+ const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ let allowed=false,targetOK=true,queries=0,readMode=0;
+ const rowRecords=rows.map(r=>({org_id:r.orgId,service_id:r.serviceId,version:r.version,effective_from:r.effectiveFrom,service_name:r.name,aliases:r.aliases,catalogue_brand:r.catalogueBrand,trade_category:r.trade,active:r.active,public_visible:r.public,rate_spec:r.rate,source_ref:r.source,approved_by:r.approvedBy,approval_ref:r.approvalRef}));
+ try{
+  for(const k of keys)delete process.env[k];
+  t.mock.module(new URL("../src/lib/jobs-app/guard.ts",import.meta.url).href,{namedExports:{requireJobsUser:async()=>allowed?null:Response.json({ok:false},{status:401}),jobsJson:(body:unknown,status=200)=>Response.json(body,{status})}});
+  const billing=await import("@/lib/platform/billing/quote-store");
+  const query=async(sql:string)=>{
+   assert.match(sql,/^\s*SELECT/i);queries++;
+   if(sql.includes("neon.project_id"))return [{project:targetOK?"holy-heart-67062063":"wrong",branch:"br-soft-paper-a7pdzxfd",endpoint:"ep-floral-hill-a7fyjkwf",database:"neondb"}];
+   if(sql.includes("schema_migrations"))return [{checksum:"9b3ed9ca659b236ff1be3f395c89af14353c1f3ecf96d066d2b23836c9c3e5b3"}];
+   if(sql.includes("information_schema.columns"))return Object.entries({org_id:"text",service_id:"text",version:"integer",effective_from:"date",service_name:"text",aliases:"ARRAY",catalogue_brand:"text",trade_category:"text",active:"boolean",public_visible:"boolean",rate_spec:"jsonb",source_ref:"text",approved_by:"text",approval_ref:"text",created_at:"timestamp with time zone"}).map(([name,type])=>({name,type,nullable:"NO"}));
+   if(sql.includes("pg_constraint"))return [{name:"service_library_pk",valid:true,definition:"PRIMARY KEY (org_id, service_id, version)"},{name:"service_library_rate_kind",valid:true,definition:"rate_spec kind quote_required"},{name:"service_library_public_approved",valid:true,definition:"public_visible quote_required"}];
+   if(sql.includes("pg_index"))return [{valid:true,ready:true}];
+   if(sql.includes("pg_trigger"))return [["service_library_append","service_library_append_guard"],["service_library_immutable","service_library_immutable"],["service_library_no_truncate","service_library_immutable"]].map(([name,function_name])=>({name,function_name,enabled:"O",function_schema:"platform"}));
+   if(sql.includes("FROM platform.service_catalogue"))return rowRecords;
+   throw Error("Unexpected fixture query");
+  };
+  t.mock.module(new URL("../src/lib/platform/billing/quote-store.ts",import.meta.url).href,{namedExports:{...billing,openBillingQuery:async()=>({query,branch:"br-soft-paper-a7pdzxfd"})}});
+  const ownership=await import("@/lib/platform/cutover/n1-ownership");
+  t.mock.module(new URL("../src/lib/platform/cutover/n1-ownership.ts",import.meta.url).href,{namedExports:{...ownership,resolveN1Owner:async(input:{mode:string;business:string})=>{assert.equal(input.mode,"read");readMode++;return {id:jobId,source:"neon",business:input.business};}}});
+  const jobs=await import("@/lib/platform/cutover/neon-jobs");
+  t.mock.module(new URL("../src/lib/platform/cutover/neon-jobs.ts",import.meta.url).href,{namedExports:{...jobs,loadNeonJob:async()=>({address:"99 Fictional Road"})}});
+  const {POST}=await import("@/app/jobs/api/service-library/route");
+  const {cataloguePreviewOn,catalogueDocumentsLiveOn,verifiedLiveCatalogueDatabase}=await import("@/lib/platform/service-catalogue/live-admission");
+  const req=(body:unknown)=>new Request("https://example.test/jobs/api/service-library",{method:"POST",body:JSON.stringify(body)});
+  assert.equal((await POST(req({action:"library"}))).status,401);allowed=true;
+  assert.equal((await POST(req({action:"library"}))).status,403);assert.equal(queries,0);
+  Object.assign(process.env,{PLATFORM_NEON_ONLY:"1",PLATFORM_NOTION_EXIT_GUARD_ENABLED:"1",PLATFORM_SERVICE_PRICE_LIBRARY_PREVIEW:"1"});
+  assert.equal(cataloguePreviewOn(),true);assert.equal(catalogueDocumentsLiveOn(),false);
+  await assert.rejects(verifiedLiveCatalogueDatabase(),/creation is disabled/);
+  targetOK=false;assert.equal((await POST(req({action:"library"}))).status,503);targetOK=true;
+  const list=await POST(req({action:"library"}));assert.equal(list.status,200);const data=await list.json();
+  assert.equal(data.versions.length,36);assert.ok(data.versions.every((r:Record<string,unknown>)=>!r.public&&!r.approvedBy&&!r.approvalRef));
+  const body={business:"emoro",jobId,documentKind:"general_invoice",action:"review"};
+  const asOf=data.asOf;
+  const selection={orgId:"oro",billingEntity:"emoro",asOf,attendances:[{attendanceId:"fixture",serviceIds:["emb-handy-general-labour"],handymanMinutes:30}],items:[],custom:[]};
+  const review=await POST(req({...body,selection}));assert.equal(review.status,200);
+  const result=await review.json();assert.equal(result.previewOnly,true);assert.equal(result.reviewHash,undefined);assert.equal(result.snapshot.totalIncGstCents,12000);assert.equal(readMode,1);
+  assert.equal((await POST(req({...body,selection:{...selection,attendances:[{...selection.attendances[0],materialsCostExGstCents:1000}]}}))).status,422);
+  assert.equal((await POST(req({...body,action:"create",selection}))).status,400);
+ }finally{for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
+});
