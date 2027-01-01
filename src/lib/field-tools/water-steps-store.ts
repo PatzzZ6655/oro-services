@@ -2,7 +2,7 @@ import "server-only";
 
 import pg from "pg";
 import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
-import { databaseConnectionString } from "@/lib/jobs/connection";
+import { databaseConnectionString, publicRuntimeDatabaseUrl } from "@/lib/jobs/connection";
 import { type Query } from "@/lib/jobs/queries";
 import { isScenario, type WaterJob, type WaterJobSummary } from "@/lib/field-tools/water-steps";
 
@@ -11,8 +11,14 @@ const jobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let pool: pg.Pool | null = null;
 const ensureSchema = publicRuntimeCheck("waterSteps");
 
+function requireScopedUrl(): string {
+  const url = publicRuntimeDatabaseUrl("staff");
+  if (!url) throw new Error("Public database connection is unavailable.");
+  return url;
+}
+
 function getPool(): pg.Pool {
-  if (!pool) pool = new pg.Pool({ connectionString: databaseConnectionString(process.env.DATABASE_URL ?? ""), max: 1 });
+  if (!pool) pool = new pg.Pool({ connectionString: databaseConnectionString(requireScopedUrl()), max: 1 });
   return pool;
 }
 
@@ -22,7 +28,7 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
 };
 
 export async function waterStepsQuery(): Promise<Query> {
-  if (!process.env.DATABASE_URL?.trim()) throw new Error("Water steps aren't connected.");
+  if (!publicRuntimeDatabaseUrl("staff")) throw new Error("Water steps aren't connected.");
   await ensureSchema(query);
   return query;
 }

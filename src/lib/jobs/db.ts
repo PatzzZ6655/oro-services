@@ -2,7 +2,7 @@ import "server-only";
 
 import pg from "pg";
 import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
-import { databaseConnectionString } from "@/lib/jobs/connection";
+import { databaseConnectionString, publicRuntimeDatabaseUrl } from "@/lib/jobs/connection";
 import {
   getJob,
   insertJob,
@@ -20,12 +20,18 @@ let pool: pg.Pool | null = null;
 const ensureSchema = publicRuntimeCheck("jobs");
 
 export function databaseConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL?.trim());
+  return Boolean(publicRuntimeDatabaseUrl("staff"));
+}
+
+function requireScopedUrl(): string {
+  const url = publicRuntimeDatabaseUrl("staff");
+  if (!url) throw new Error("Public database connection is unavailable.");
+  return url;
 }
 
 function getPool(): pg.Pool {
   if (!pool) {
-    pool = new pg.Pool({ connectionString: databaseConnectionString(process.env.DATABASE_URL ?? ""), max: 1 });
+    pool = new pg.Pool({ connectionString: databaseConnectionString(requireScopedUrl()), max: 1 });
   }
   return pool;
 }

@@ -1,3 +1,4 @@
+import { publicDbSelection } from "@/lib/jobs/connection";
 import { bytesToBase64Url, tokensMatch } from "@/lib/auth/session";
 import { peopleApiScope } from "@/lib/platform/contacts/plan";
 
@@ -36,7 +37,8 @@ export function contactsSetupMissing(): string[] {
   if (!contactsClientId()) missing.push("CONTACTS_GOOGLE_CLIENT_ID");
   if (!contactsClientSecret()) missing.push("CONTACTS_GOOGLE_CLIENT_SECRET");
   if (!contactsTokenSecret()) missing.push("CONTACTS_TOKEN_SECRET");
-  if (!trimmed("DATABASE_URL")) missing.push("DATABASE_URL");
+  const db = publicDbSelection();
+  if (!db.urls.contacts) missing.push(db.mode === "legacy" ? "DATABASE_URL" : "ORO_CONTACTS_DATABASE_URL");
   return missing;
 }
 

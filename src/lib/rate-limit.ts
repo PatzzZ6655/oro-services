@@ -1,7 +1,7 @@
 import pg from "pg";
 import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
 import type { Query } from "@/lib/jobs/queries";
-import { databaseConnectionString } from "@/lib/jobs/connection";
+import { databaseConnectionString, publicRuntimeDatabaseUrl } from "@/lib/jobs/connection";
 
 const windowMs = 10 * 60 * 1000;
 const maxHits = 5;
@@ -49,7 +49,7 @@ export async function recordSharedHit(query: RateQuery, ip: string): Promise<boo
 }
 
 function enquiryPool(): pg.Pool | null {
-  const url = process.env.DATABASE_URL?.trim();
+  const url = publicRuntimeDatabaseUrl("enquiry");
   if (!url) return null;
   pool ??= new pg.Pool({ connectionString: databaseConnectionString(url), max: 1 });
   return pool;

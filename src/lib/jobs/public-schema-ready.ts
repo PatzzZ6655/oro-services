@@ -1,6 +1,7 @@
+import { publicDbSelection, publicDbRoleNames, type PublicDbScope } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 
-// These features share DATABASE_URL, not the platform connector. Their tables
+// Public runtime connections are isolated explicitly; legacy mode retains DATABASE_URL. Their tables
 // must be installed by reviewed maintenance, never by a customer/worker action.
 export const publicRuntimeContracts = {
   jobs: {
@@ -74,10 +75,30 @@ export async function assertPublicRuntimeSchema(query: Query, group: PublicRunti
 
 // Retry an unavailable schema after an explicitly provisioned migration or
 // transient connection error. Never cache a rejected readiness promise.
+const publicScopes: Record<PublicRuntimeGroup,PublicDbScope> = {
+  jobs:"staff", drawings:"staff", waterSteps:"staff", contacts:"contacts", enquiryRate:"enquiry"
+};
+
+export async function assertRestrictedPublicPrincipal(query:Query, group:PublicRuntimeGroup): Promise<void> {
+  const selected = publicDbSelection();
+  if (selected.mode === "legacy") return;
+  if (selected.mode !== "isolated") throw new Error("Public database isolation is not configured.");
+  const rows = await query<{safe:boolean}>(`
+    SELECT current_user=session_user AND current_user=$1
+       AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb
+       AND NOT r.rolbypassrls AND NOT r.rolinherit AND r.rolcanlogin
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+       AND NOT pg_catalog.has_schema_privilege(current_user,'public','CREATE')
+       AND NOT pg_catalog.has_database_privilege(current_user,current_database(),'CREATE') AS safe
+    FROM pg_catalog.pg_roles r WHERE r.rolname=current_user`,
+    [publicDbRoleNames[publicScopes[group]]]);
+  if (rows.length !== 1 || rows[0]?.safe !== true) throw new Error("Public database role is not restricted.");
+}
+
 export function publicRuntimeCheck(group: PublicRuntimeGroup): (query: Query) => Promise<void> {
   let ready: Promise<void> | null = null;
   return query => {
-    if (!ready) ready = assertPublicRuntimeSchema(query, group).catch(error => {
+    if (!ready) ready = assertRestrictedPublicPrincipal(query, group).then(() => assertPublicRuntimeSchema(query, group)).catch(error => {
       ready = null;
       throw error;
     });
