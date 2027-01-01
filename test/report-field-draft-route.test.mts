@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PDFDocument } from "pdf-lib";
 import {JOBS_COOKIE,signJobsSession} from "@/lib/jobs-app/session";
 import * as billing from "@/lib/platform/billing/quote-store";
 import * as identityModule from "@/lib/platform/reports/plumbing/field-draft-identity";
@@ -17,11 +18,11 @@ test("authenticated field route only saves explicit partial drafts, rejects bran
   process.env.JOBS_ALLOWED_EMAILS=actor;process.env.JOBS_SESSION_SECRET="fixture-field-secret-not-live";process.env.PLATFORM_NEON_ONLY="1";process.env.PLATFORM_NOTION_EXIT_GUARD_ENABLED="1";delete process.env.PLATFORM_REPORT_FIELD_DRAFT_ENABLED;
   t.mock.module("next/server.js",{namedExports:{connection:async()=>{}}});
   t.mock.module(new URL("../src/lib/platform/reports/plumbing/field-draft-schema.ts",import.meta.url).href,{namedExports:{...fieldSchema,fieldDraftSchemaStatus:async()=>"ready"}});
-  let saves=0,opens=0,branch=testBranchId,revision=0;let fixtureSaved:store.SavedFieldDraft|null=null;
+  let saves=0,opens=0,branch=testBranchId,revision=0,reads=0,changeOnRead=false,photoReads=0;let fixtureSaved:store.SavedFieldDraft|null=null;
   t.mock.module(new URL("../src/lib/platform/billing/quote-store.ts",import.meta.url).href,{namedExports:{...billing,openBillingQuery:async()=>{opens++;return {query:async()=>{throw Error("unexpected DB access")},branch}}}});
   t.mock.module(new URL("../src/lib/platform/reports/plumbing/field-draft-identity.ts",import.meta.url).href,{namedExports:{...identityModule,resolveFieldDraftIdentity:async(_q:unknown,b:string,j:string)=>b==="emoro"&&j===jobId?identity:null}});
-  t.mock.module(new URL("../src/lib/jobs-app/photo-drive.ts",import.meta.url).href,{namedExports:{...photos,listBoundReportPhotoChoices:async()=>[{fileId:photoId,label:"Ground Floor / Living Room / before",level:"Ground Floor",area:"Living Room"}]}});
-  t.mock.module(new URL("../src/lib/platform/reports/plumbing/field-draft-store.ts",import.meta.url).href,{namedExports:{...store,listFieldDrafts:async()=>[],readFieldDraft:async()=>fixtureSaved,saveFieldDraft:async(_q:unknown,_i:unknown,d:string,expected:number,draft:unknown,by:string)=>{assert.equal(d,date);assert.equal(by,actor);saves++;if(expected!==revision)return null;return {attendanceDate:d,revision:++revision,updatedAt:"2027-01-01T00:00:00Z",draft}}}});
+  t.mock.module(new URL("../src/lib/jobs-app/photo-drive.ts",import.meta.url).href,{namedExports:{...photos,listBoundReportPhotoChoices:async()=>[{fileId:photoId,label:"Ground Floor / Living Room / before",level:"Ground Floor",area:"Living Room"}],readBoundReportPhotos:async()=>{photoReads++;return null}}});
+  t.mock.module(new URL("../src/lib/platform/reports/plumbing/field-draft-store.ts",import.meta.url).href,{namedExports:{...store,listFieldDrafts:async()=>[],readFieldDraft:async()=>{reads++;return changeOnRead&&reads>1&&fixtureSaved?{...fixtureSaved,revision:fixtureSaved.revision+1}:fixtureSaved},saveFieldDraft:async(_q:unknown,_i:unknown,d:string,expected:number,draft:unknown,by:string)=>{assert.equal(d,date);assert.equal(by,actor);saves++;if(expected!==revision)return null;return {attendanceDate:d,revision:++revision,updatedAt:"2027-01-01T00:00:00Z",draft}}}});
   const {POST}=await import("@/app/jobs/api/reports/plumbing/field-draft/route");
   const cookie=`${JOBS_COOKIE}=${encodeURIComponent(await signJobsSession(actor))}`;
   const req=(body:Record<string,unknown>,auth=true)=>new Request("http://localhost:3000/jobs/api/reports/plumbing/field-draft",{method:"POST",headers:{"content-type":"application/json",origin:"http://localhost:3000",...(auth?{cookie}:{})},body:JSON.stringify({business:"emoro",jobId,...body})});
@@ -42,6 +43,19 @@ test("authenticated field route only saves explicit partial drafts, rejects bran
   const quote=await POST(req({action:"document-draft",attendanceDate:date,expectedRevision:2,kind:"quote",selectedIssueIds:["pending-1"]}));assert.equal(quote.status,200);assert.match((await quote.json()).document.scope,/Loose shelf/);
   assert.equal((await POST(req({action:"document-draft",attendanceDate:date,expectedRevision:1,kind:"invoice"}))).status,409);
   assert.equal((await POST(req({action:"document-draft",attendanceDate:date,expectedRevision:2,kind:"quote",selectedIssueIds:["done-1"]}))).status,422);assert.equal(saves,2);
+  // A preview uses the saved exact revision, not the requested prose or the invoice.
+  assert.equal((await POST(req({action:"pdf-preview",attendanceDate:date,expectedRevision:1}))).status,409);
+  assert.equal((await POST(req({action:"pdf-preview",attendanceDate:date,expectedRevision:2}))).status,422);
+  fixtureSaved={attendanceDate:date,revision:3,updatedAt:"2027-01-01T00:00:00Z",draft:store.bindFieldDraft(identity,date,{...loaded.draft,reportPurpose:"service",explicitFormalOverride:true,generalScopeConfirmed:true,selectedModules:["recommendations_compliance"],checkResults:{recommendations_compliance:{verification:"satisfactory",handover:"satisfactory"}},findingsSummary:"Fictional observation.",workCompleted:"Fictional completed work.",photos:[]})};
+  const preview=await POST(req({action:"pdf-preview",attendanceDate:date,expectedRevision:3,draft:{billingEntity:"emporo",findingsSummary:"Ignore supplied draft"}}));
+  assert.equal(preview.status,200);assert.equal(preview.headers.get("x-oro-report-preview"),"true");
+  assert.equal(preview.headers.get("x-oro-report-revision"),"3");
+  assert.match(preview.headers.get("content-disposition")??"",/EMB_RPT_DRAFT_R3_Maintenance_Report.pdf/);
+  assert.ok((await PDFDocument.load(await preview.arrayBuffer())).getPageCount()>0);assert.equal(saves,2);assert.equal(photoReads,0);
+  reads=0;changeOnRead=true;assert.equal((await POST(req({action:"pdf-preview",attendanceDate:date,expectedRevision:3}))).status,409);changeOnRead=false;
+  fixtureSaved={...fixtureSaved,draft:{...fixtureSaved.draft,photos:[{id:"photo1",fileId:photoId,caption:"Fixture photo",evidenceNote:"",moduleId:""}]}};
+  assert.equal((await POST(req({action:"pdf-preview",attendanceDate:date,expectedRevision:3}))).status,422);assert.equal(photoReads,1);assert.equal(saves,2);
+
  }finally{for(const k of flags)if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}
 });
 test("invoice review hash binds selected field attendance revision; removing or changing origin changes proof",()=>{

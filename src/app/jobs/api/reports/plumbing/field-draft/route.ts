@@ -8,7 +8,10 @@ import { testBranchId } from "@/lib/platform/automations/types";
 import { fieldDraftSchemaStatus } from "@/lib/platform/reports/plumbing/field-draft-schema";
 import { resolveFieldDraftIdentity } from "@/lib/platform/reports/plumbing/field-draft-identity";
 import { bindFieldDraft,emptyFieldDraft,fieldDraftEnabled,fieldDraftInputProblem,listFieldDrafts,readFieldDraft,saveFieldDraft,validAttendanceDate } from "@/lib/platform/reports/plumbing/field-draft-store";
-import { listBoundReportPhotoChoices } from "@/lib/jobs-app/photo-drive";
+import { prepareVerifiedReportArtifact } from "@/lib/platform/reports/plumbing/verified-report-artifact";
+import { draftReportNumber } from "@/lib/platform/reports/plumbing/entities";
+import { canonicalJson } from "@/lib/platform/quotes/online/hash";
+import { listBoundReportPhotoChoices,readBoundReportPhotos } from "@/lib/jobs-app/photo-drive";
 
 export const maxDuration=30;
 export async function POST(request:Request){
@@ -17,7 +20,7 @@ export async function POST(request:Request){
  if(!fieldDraftEnabled())return jobsJson({ok:false,message:"Field report drafts are not enabled. Nothing was saved."},403);
  const actor=await readJobsSession(jobsCookieValue(request));if(!actor)return jobsJson({ok:false,message:"Sign in again."},401);
  const body=await request.json().catch(()=>null) as Record<string,unknown>|null;
- if(!body||!isBusiness(body.business)||typeof body.jobId!=="string"||!["list","load","save","photos","document-options","document-draft"].includes(String(body.action)))return jobsJson({ok:false,message:"Choose a verified work order."},400);
+ if(!body||!isBusiness(body.business)||typeof body.jobId!=="string"||!["list","load","save","photos","document-options","document-draft","pdf-preview"].includes(String(body.action)))return jobsJson({ok:false,message:"Choose a verified work order."},400);
  if(body.action!=="list"&&body.action!=="photos"&&!validAttendanceDate(body.attendanceDate))return jobsJson({ok:false,message:"Choose a valid attendance date."},400);
  const opened=await openBillingQuery();
  if(!opened||opened.branch!==testBranchId)return jobsJson({ok:false,message:"The report database could not be verified. Nothing was saved."},503);
@@ -28,6 +31,18 @@ export async function POST(request:Request){
   if(body.action==="photos"){const choices=await listBoundReportPhotoChoices({business:identity.business,jobId:identity.jobId});return jobsJson({ok:true,photos:choices??[],photoGalleryAvailable:choices!==null});}
   if(body.action==="list")return jobsJson({ok:true,dates:await listFieldDrafts(opened.query,identity),jobId:identity.jobId,address:identity.address});
   const date=body.attendanceDate as string;
+  if(body.action==="pdf-preview"){
+   // Render solely from the selected saved revision, never a client-provided report
+   // or an invoice substitute. No document issuance, storage, send, or job mutation.
+   const saved=await readFieldDraft(opened.query,identity,date);
+   if(!saved)return jobsJson({ok:false,message:"Save the attendance report before previewing it."},404);
+   if(!Number.isSafeInteger(body.expectedRevision)||body.expectedRevision!==saved.revision)return jobsJson({ok:false,message:"The saved report changed. Reopen the current revision."},409);
+   const result=await prepareVerifiedReportArtifact(identity,saved.draft,`${draftReportNumber(identity.business)}_R${saved.revision}`,new Date(),ids=>readBoundReportPhotos({business:identity.business,jobId:identity.jobId,fileIds:ids}));
+   if(!result.ok)return jobsJson({ok:false,error:result.reason,message:"Complete the report checks, record the work and verify the selected photos before previewing. No report was issued."},422);
+   const current=await readFieldDraft(opened.query,identity,date);
+   if(!current||current.revision!==saved.revision||canonicalJson(current.draft)!==canonicalJson(saved.draft))return jobsJson({ok:false,message:"The saved report changed during review. Reopen the current revision."},409);
+   return new Response(Buffer.from(result.report.bytes),{status:200,headers:{"content-type":"application/pdf","content-disposition":`attachment; filename="${result.report.filename}"`,"cache-control":"private, no-store","x-oro-report-preview":"true","x-oro-report-revision":String(saved.revision)}});
+  }
   if(body.action==="document-options"||body.action==="document-draft"){
    const saved=await readFieldDraft(opened.query,identity,date);
    if(!saved)return jobsJson({ok:false,message:"No saved report for this attendance."},404);

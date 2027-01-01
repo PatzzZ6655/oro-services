@@ -1,3 +1,5 @@
+import type { Business } from "@/lib/jobs-app/types";
+import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import type { QuoteSections } from "@/lib/jobs-app/draft-copy";
 import { bricksInclusiveAmount } from "@/lib/platform/billing/bricks";
 import { amountsReady, notesWithPrice } from "@/lib/platform/billing/quote-flow";
@@ -47,4 +49,11 @@ export function manualFormalQuoteFields(input: {
     serviceOverview: description, workItems: [{ title: "", desc: "" }, { title: "", desc: "" }, { title: "", desc: "" }],
     materials: "", notes: notesWithPrice(["", "", ""], priceLine),
   } };
+}
+
+
+/** Navigation only. Both desktop entrances open the same quote editor.
+ * No amount, report data, approval, or creation action is put into the URL. */
+export function quoteWorkspaceHref(input:{business:Business;jobId:string;title:string;address:string;customer?:string;description?:string}):string {
+  return `/jobs/job/${encodeURIComponent(input.jobId)}/quote?business=${input.business}&title=${encodeURIComponent(input.title)}&address=${encodeURIComponent(input.address)}&customer=${encodeURIComponent(input.customer??"")}&description=${encodeURIComponent(withoutScreenshotNote(input.description??""))}`;
 }

@@ -37,7 +37,7 @@ test("actual file review does not synthesize a PDF URL or embed another provider
 test("quote and tax invoice reuse preview; phone reports are unchanged and price authority stays guarded",()=>{
  const component=(name:string)=>readFileSync(new URL("../src/components/jobs/"+name+".tsx",import.meta.url),"utf8");
  const invoice=component("invoice-wizard"),quote=component("quote-wizard"),pricing=component("service-pricing-workflow"),report=component("plumbing-report-builder");
- assert.match(invoice,/inWorkspace && unifiedNarrative \? <button[^>]*hidden min-\[1100px\]:block/);
+ assert.match(invoice,/unifiedNarrative \? <button[^>]*hidden min-\[1100px\]:block/);
  assert.match(invoice,/onClick=\{enterManually\}>Open document editor \(manual\)/);
  assert.match(invoice,/<DocumentWorkspace preview=\{<DocumentDraftPreview/);
  assert.match(quote,/<DocumentWorkspace preview=\{<DocumentDraftPreview/);
@@ -47,4 +47,26 @@ test("quote and tax invoice reuse preview; phone reports are unchanged and price
  assert.match(pricing,/onSnapshot\?\.\(null\)/);
  assert.match(report,/Save attendance draft/);
  assert.doesNotMatch(report,/DocumentWorkspace/);
+});
+
+test("the desktop main quote entry and job documents use the same encoded editor link; legacy stays secondary",async()=>{
+ const {quoteWorkspaceHref}=await import("@/lib/jobs-app/quote-draft-text");
+ const href=quoteWorkspaceHref({business:"emoro",jobId:"fixture/job",title:"T&Q",address:"Example & Street",customer:"A+B",description:"Scope"});
+ const url=new URL(href,"https://example.invalid");
+ assert.equal(url.pathname,"/jobs/job/fixture%2Fjob/quote");
+ assert.equal(url.searchParams.get("business"),"emoro");
+ assert.equal(url.searchParams.get("address"),"Example & Street");
+ assert.equal(url.searchParams.get("customer"),"A+B");
+ assert.equal(url.searchParams.get("description"),"Scope");
+ assert.equal(url.searchParams.has("amount"),false);
+ const desk=readFileSync(new URL("../src/components/jobs/desk-list.tsx",import.meta.url),"utf8");
+ const job=readFileSync(new URL("../src/components/jobs/job-record-screen.tsx",import.meta.url),"utf8");
+ assert.match(desk,/if\(financialReview\|\|financialError\)return <HistoricalFinancialPanel/);
+ assert.match(desk,/listsLoaded&&job&&!quoteBusy&&!quoteAsk \? <a href=\{quoteWorkspaceHref/);
+ assert.match(desk,/Open Quote workspace<\/a>/);
+ assert.match(desk,/<details open=\{quoteAsk\|\|quoteBusy\|\|Boolean\(quoteText.trim\(\)\|\|quoteAmount.trim\(\)\|\|createdQuote\)\}>/);
+ assert.match(desk,/Quick quote \(legacy\)/);
+ assert.ok(desk.indexOf("Open Quote workspace")<desk.indexOf("Quick quote (legacy)"));
+ assert.match(desk,/Import quote from email/);assert.match(desk,/Flourish quote/);
+ assert.match(job,/href=\{quoteWorkspaceHref\(/);
 });
