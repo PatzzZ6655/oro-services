@@ -43,6 +43,7 @@ import { PhoneValue } from "@/components/jobs/phone-value";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import { quoteWorkspaceHref } from "@/lib/jobs-app/quote-draft-text";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
@@ -610,7 +611,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         ) : null}
         {!financialReview&&!financialError?<QuoteEntry
           prominent={quotingStatus(job.status)}
-          href={`/jobs/job/${id}/quote?business=${business}&title=${encodeURIComponent(job.title)}&address=${encodeURIComponent(job.address)}&customer=${encodeURIComponent(job.customer)}&description=${encodeURIComponent(withoutScreenshotNote(job.description))}`}
+          href={quoteWorkspaceHref({business,jobId:id,title:job.title,address:job.address,customer:job.customer,description:job.description})}
           busy={Boolean(busy)}
         />:null}
           </div>

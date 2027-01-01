@@ -705,7 +705,7 @@ function InvoiceWizardForJob({
           <WizardButton desk={desk} type="button" onClick={() => patch({ step: "dictate" })}>
             Continue
           </WizardButton>
-          {inWorkspace && unifiedNarrative ? <button type="button" className="hidden min-[1100px]:block min-h-11 rounded-xl border border-slate-300 text-sm font-semibold" onClick={enterManually}>Open document editor (manual)</button> : null}
+          {unifiedNarrative ? <button type="button" className="hidden min-[1100px]:block min-h-11 rounded-xl border border-slate-300 text-sm font-semibold" onClick={enterManually}>Open document editor (manual)</button> : null}
         </div>
       ) : null}
       {form.step === "dictate" && !busy ? (

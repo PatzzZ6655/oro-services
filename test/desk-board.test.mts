@@ -192,8 +192,9 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.equal(desk.indexOf("{quoteStatus}") < desk.indexOf("Accepted / Rejected"), true);
   assert.equal(desk.includes(">Edit</a>"), true);
   assert.equal(desk.indexOf("desk-label\">Quote") < desk.indexOf("Create or import"), true);
-  assert.equal(desk.indexOf("Create or import") < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf("Create quote") < desk.indexOf("Import quote from email"), true);
+  assert.equal(desk.indexOf("Create or import") < desk.indexOf("Open Quote workspace"), true);
+  assert.equal(desk.indexOf("Open Quote workspace") < desk.indexOf("Quick quote (legacy)"), true);
+  assert.equal(desk.indexOf("Quick quote (legacy)") < desk.indexOf("Import quote from email"), true);
   assert.equal(desk.indexOf("Import quote from email") < desk.indexOf("Flourish quote"), true);
   assert.equal(desk.indexOf("Flourish quote") < desk.indexOf('quoteGroup}>Variation'), true);
   assert.equal(desk.indexOf('quoteGroup}>Variation') < desk.indexOf('quoteGroup}>Aftercare'), true);
@@ -243,8 +244,8 @@ test("the desktop board opens one panel and keeps every current action", () => {
   assert.match(hint, /text-slate-500/);
   assert.match(desk, />Quote</);
   assert.match(desk, />Tax Invoice</);
-  assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Create quote"), true);
-  assert.equal(desk.indexOf('quotes.filter((quote) => quote.source !== "flourish")') < desk.indexOf("Create quote"), true);
+  assert.equal(desk.indexOf(">Quote<") < desk.indexOf("Open Quote workspace"), true);
+  assert.equal(desk.indexOf('quotes.filter((quote) => quote.source !== "flourish")') < desk.indexOf("Open Quote workspace"), true);
   assert.equal(desk.indexOf(">Create Tax Invoice</button>") < desk.indexOf("{invoices.map"), true);
   assert.equal(desk.includes("rounded-2xl border border-black p-3"), false);
   const more = desk.slice(desk.indexOf("More actions"));

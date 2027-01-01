@@ -14,7 +14,7 @@ import { InvoiceWizard } from "@/components/jobs/invoice-wizard";
 import { InvoiceWorkspaceDialog } from "@/components/jobs/invoice-workspace-dialog";
 import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { amountsReady } from "@/lib/platform/billing/quote-flow";
-import { quoteAskGap, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
+import { quoteAskGap, quoteDescriptionFromDraft, quoteWorkspaceHref } from "@/lib/jobs-app/quote-draft-text";
 import { invoiceDeskDraftKey, jobHasInstalment } from "@/lib/jobs-app/invoice";
 import { keyMailShownTo } from "@/lib/platform/job-mail/letters";
 import { quoteDecisionMark } from "@/lib/platform/drive/quote-decision-mark";
@@ -781,8 +781,10 @@ function DeskDetail({ row, onNote, onError, onRefresh, onFenceQuote, onDeleted }
         </div>
       ) : null}
       <p className={quoteGroup}>Create or import</p>
-      <details open={/quot/i.test(row.status) || quotes.length === 0}>
-        <summary className="desk-subgroup cursor-pointer">Create quote</summary>
+      {listsLoaded&&job&&!quoteBusy&&!quoteAsk ? <a href={quoteWorkspaceHref({business:row.business,jobId:row.jobId,title:job.title||row.title,address:job.address||row.address,customer:job.customer,description:job.description})} target="_blank" rel="noopener noreferrer" className="flex min-h-11 w-fit items-center justify-center rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white">Open Quote workspace</a>:<p className="text-xs text-slate-500">{quoteBusy||quoteAsk?"Finish or cancel the quick quote first.":"Loading verified quote context…"}</p>}
+      <p className="text-xs text-slate-500">Open the shared quote editor with pricing and preview. Nothing is created just by opening it.</p>
+      <details open={quoteAsk||quoteBusy||Boolean(quoteText.trim()||quoteAmount.trim()||createdQuote)}>
+        <summary className="desk-subgroup cursor-pointer">Quick quote (legacy)</summary>
         <div className="mt-2 flex flex-col gap-2">
         <label className="flex flex-col gap-1 text-xs font-medium text-slate-500">Description<textarea value={quoteText} onChange={(event) => { setQuoteText(event.target.value); setQuoteDraftHint(false); }} rows={4} className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label>
         <label className="flex flex-col gap-1 text-xs font-medium text-slate-500">Amount ex GST<input value={quoteAmount} onChange={(event) => setQuoteAmount(event.target.value)} inputMode="decimal" className="min-h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900" /></label>

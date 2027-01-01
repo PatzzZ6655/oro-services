@@ -74,7 +74,7 @@ function emptyPhoto(index: number): PlumbingReportPhotoSlot {
 }
 
 export type ReportPhotoChoice={fileId:string;label:string;level?:string;area?:string};
-type EmbeddedReportOptions={initial:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean;lockAttendanceDate?:boolean;onCancel:()=>void}&({mode?:"invoice";onUse:(draft:PlumbingReportDraft)=>void}|{mode:"field";savedDraftHref:string;photoCaptureHref:string;onRefreshPhotos:()=>Promise<void>;onSaveDraft:(draft:PlumbingReportDraft)=>Promise<void>});
+type EmbeddedReportOptions={initial:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean;lockAttendanceDate?:boolean;onCancel:()=>void}&({mode?:"invoice";onUse:(draft:PlumbingReportDraft)=>void}|{mode:"field";savedDraftHref:string;photoCaptureHref:string;onRefreshPhotos:()=>Promise<void>;onSaveDraft:(draft:PlumbingReportDraft)=>Promise<void>;canPreviewSaved?:boolean;onPreviewSavedPdf?:()=>Promise<{filename:string;bytes:ArrayBuffer}>});
 export function PlumbingReportBuilder({embedded}:{embedded?:EmbeddedReportOptions}={}) {
   const [draft, setDraft] = useState<PlumbingReportDraft>(() => {
     const initial=embedded?.initial??blankPlumbingReportEditorDraft();
@@ -204,6 +204,15 @@ export function PlumbingReportBuilder({embedded}:{embedded?:EmbeddedReportOption
       savedFieldDraft.current=JSON.stringify({...draft,photos});
       setNote("Attendance draft saved to this work order.");
     }catch(reason){setError(reason instanceof Error?reason.message:"The draft could not be saved. Your edits remain open.");}
+    finally{endAction()}
+  }
+  async function downloadSavedFieldPreview(){
+    if(embedded?.mode!=="field"||!embedded.canPreviewSaved||!embedded.onPreviewSavedPdf||savedFieldDraft.current!==JSON.stringify({...draft,photos})||!beginAction("field-pdf-preview"))return;
+    try{
+      const result=await embedded.onPreviewSavedPdf();
+      downloadPdf(result.filename,result.bytes);
+      setNote("Saved report draft PDF downloaded. Nothing was issued or sent.");
+    }catch(reason){setError(reason instanceof Error?reason.message:"The saved report could not be previewed.");}
     finally{endAction()}
   }
   function leaveEmbedded(){
@@ -680,7 +689,7 @@ export function PlumbingReportBuilder({embedded}:{embedded?:EmbeddedReportOption
 
     {!fieldMode&&formal&&!checklist.ready?<div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><p className="font-semibold">Before attaching a report, confirm the scope and review all selected checks and the closeout.</p>{!checklist.scopeReviewed||firstMissing?<button type="button" className="min-h-11 text-left font-semibold underline underline-offset-4" onClick={goToMissing}>Go to next unreviewed check</button>:null}</div>:null}
     {!fieldMode&&formal&&locationProblems.length>0?<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Review location records and evidence before attaching the report. <a className="underline" href="#report-locations">Go to location records</a></p>:null}
-    {embedded.mode==="field"?<div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))]"><JobsButton type="button" disabled={Boolean(busy)} onClick={()=>void saveField()}>{busy==="field-save"?"Saving…":"Save attendance draft"}</JobsButton><p role="status" className="mt-1 text-center text-xs text-slate-600">{note||"Incomplete checks are allowed while saving."}</p></div>:<JobsButton type="button" disabled={Boolean(busy)||!formal||!checklist.ready||locationProblems.length>0||!normalizedDraft.findingsSummary||!normalizedDraft.workCompleted} onClick={()=>embedded.onUse(normalizedDraft)}>Use report and review both PDFs</JobsButton>}
+    {embedded.mode==="field"?<div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))]"><JobsButton type="button" disabled={Boolean(busy)} onClick={()=>void saveField()}> {busy==="field-save"?"Saving…":"Save attendance draft"}</JobsButton>{embedded.onPreviewSavedPdf?<div className="mt-2"><JobsButton type="button" variant="outline" disabled={Boolean(busy)||!embedded.canPreviewSaved||savedFieldDraft.current!==JSON.stringify({...draft,photos})||!formal||!checklist.ready||locationProblems.length>0||!normalizedDraft.findingsSummary||!normalizedDraft.workCompleted} onClick={()=>void downloadSavedFieldPreview()}>{busy==="field-pdf-preview"?"Preparing preview…":"Preview saved Report PDF (draft)"}</JobsButton><p className="mt-1 text-center text-xs text-slate-600">Save and complete the report first; preview does not issue or send the file.</p></div>:null}<p role="status" className="mt-1 text-center text-xs text-slate-600">{note||"Incomplete checks are allowed while saving."}</p></div>:<JobsButton type="button" disabled={Boolean(busy)||!formal||!checklist.ready||locationProblems.length>0||!normalizedDraft.findingsSummary||!normalizedDraft.workCompleted} onClick={()=>embedded.onUse(normalizedDraft)}>Use report and review both PDFs</JobsButton>}
   </div>;
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-950">
