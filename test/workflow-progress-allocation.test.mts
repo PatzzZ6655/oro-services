@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {reviewLibraryPrice,type PriceDocumentIdentity} from "@/lib/platform/service-catalogue/library-review";
+import {initialServiceVersions,type PriceSelection} from "@/lib/platform/service-catalogue/library";
+import {previewProgressAllocation,type AuthorizedBillingSchedule,type PriorStageAllocation} from "@/lib/platform/workflow/progress-allocation";
+import type {CaseFacts} from "@/lib/platform/workflow/work-scope";
+const scope={orgId:"oro",legalEntityId:"emoro",jobId:"fixture"};
+const identity:PriceDocumentIdentity={orgId:"oro",business:"emoro",jobId:"fixture",documentKind:"quote",asOf:"2027-01-01"};
+const selection:PriceSelection={orgId:"oro",billingEntity:"emoro",asOf:identity.asOf,attendances:[],items:[],custom:[{description:"Fictional quote line",unit:"fixed",quantity:"1",rateExGstCents:100000,gstApplicable:true,reason:"explicit fixture rate"}]};
+const price=reviewLibraryPrice(identity,selection,initialServiceVersions);
+const schedule:AuthorizedBillingSchedule={...scope,groupId:"g",payerId:"p",workItemIds:["w"],workRevision:0,quoteIdentity:identity,quoteRevisionRef:"q-v1",quoteSnapshot:price.snapshot,quoteReviewHash:price.reviewHash,stages:[{id:"d",purpose:"deposit",amountIncGstCents:33000,authorizationRef:"approved-schedule"},{id:"s",purpose:"progress",amountIncGstCents:33000,authorizationRef:"approved-milestone"},{id:"f",purpose:"final",amountIncGstCents:44000,authorizationRef:"approved-schedule"}]};
+const facts=(complete=false):CaseFacts=>({identity:scope,revision:0,items:[{...scope,id:"w",description:"Fictional paid scope",authority:"approved",approvalRef:"q-v1",progress:complete?"complete":"not_started",charging:"chargeable",payerId:"p",blockers:[],reportRequired:false}],visits:[]});
+const alloc=(stageId:string,ref:string):PriorStageAllocation=>({...scope,groupId:"g",stageId,invoiceRef:ref,amountIncGstCents:33000,state:"issued"});
+const p=(stageId:string,prior:PriorStageAllocation[]=[],f=facts(),s=schedule)=>previewProgressAllocation({facts:f,scope,schedule:s,stageId,prior});
+test("authorised deposit can precede work and is not payment evidence",()=>{const got=p("d");assert.equal(got.proposedAmountIncGstCents,33000);assert.equal(got.amountIsContractAllocationOnly,true);assert.equal(got.writes,false);});
+test("stages allocated against original quote, not reclassified by job status",()=>{assert.equal(p("s",[alloc("d","d-inv")]).unallocatedAfterProposalIncGstCents,44000);assert.equal(p("f",[alloc("d","d-inv"),alloc("s","s-inv")],facts(true)).unallocatedAfterProposalIncGstCents,0);});
+test("duplicate stage, stale amount, unresolved earlier stage or final before work complete stops",()=>{assert.throws(()=>p("d",[alloc("d","d-inv")]),/already allocated/);assert.throws(()=>p("s",[{...alloc("d","d-inv"),amountIncGstCents:1}]),/conflict/);assert.throws(()=>p("s"),/Earlier stages/);assert.throws(()=>p("f",[alloc("d","d-inv"),alloc("s","s-inv")]),/confirmed completed/);});
+test("cannot transfer another payer or another quote's price or nonmatching sum",()=>{assert.throws(()=>p("d",[],facts(),{...schedule,payerId:"neighbour"}),/scope/);assert.throws(()=>p("d",[],{...facts(),revision:1}),/identity/);assert.throws(()=>p("d",[],facts(),{...schedule,quoteReviewHash:"fake"}),/identity/);assert.throws(()=>p("d",[],facts(),{...schedule,stages:schedule.stages.slice(1)}),/reconcile/);});
