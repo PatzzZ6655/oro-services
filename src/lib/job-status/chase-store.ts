@@ -1,3 +1,4 @@
+import {assertLegacyWorkflowJob} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import "server-only";
 import { neon } from "@neondatabase/serverless";
@@ -74,6 +75,7 @@ export async function loadChase(query: Query, id: string): Promise<ChaseContact 
 
 /** Records the booked time and the same shadow calendar plan the schedule flow would use. Google is not written. */
 export async function storeBooking(query: Query, chaseId: string, start: string, address: string, business: "emoro" | "emporo" = "emoro", jobId = ""): Promise<ReturnType<typeof confirmBooking> & { calendarPlan: ReturnType<typeof shadowVisitPlan> }> {
+  if(jobId)await assertLegacyWorkflowJob(query,{jobId,business});
   const n2=await openN2Runtime(query);
   if(n2){if(!jobId)throw Error("N2 runtime hold: job identity required");await assertN2CalendarJob(n2,{jobId,business})}
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(start.trim());
@@ -95,8 +97,9 @@ export async function storeBooking(query: Query, chaseId: string, start: string,
     ? await query<{ phone: string | null }>(`SELECT phone FROM platform.job_tenants WHERE job_id = $1`, [jobId]).catch(() => [])
     : [];
   const phone = [...chasePhones, ...tenantPhones].map((item) => item.phone ?? "").filter(Boolean).join(",");
-  const written = await applyCalendarPlan({ ...plan.payload, phone });
-  if (jobId && written.eventId && written.action !== "skipped" && written.action !== "failed") {
+  const written = await applyCalendarPlan({ ...plan.payload, phone },fetch,process.env,query,{jobId,business:company});
+  if(written.action==="failed")throw Error("Calendar could not be verified; booking not recorded.");
+  if (jobId && written.eventId && written.action !== "skipped") {
     await query(`UPDATE platform.jobs SET google_calendar_event_id = $2, scheduled_at = $3 WHERE notion_id = $1`, [jobId, written.eventId, start]).catch(() => []);
   }
   await query(

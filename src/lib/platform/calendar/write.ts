@@ -1,4 +1,5 @@
 import type { Query } from "@/lib/jobs/queries";
+import {workflowFenceInstalled,legacyWorkflowHeld,assertLegacyWorkflowEvent,type LegacyWorkflowScope} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarEvent } from "@/lib/platform/cutover/n2-runtime";
 import { resolveClaim } from "@/lib/platform/calendar/claim";
 import { realSwitchOn } from "@/lib/platform/real-switch";
@@ -93,7 +94,7 @@ async function accessToken(creds: { clientId: string; clientSecret: string; refr
 }
 
 /** Inserts a new event or patches the stored id. Off unless CALENDAR_SYNC_ENABLED=1. Does not read PLATFORM_AUTOMATION_LIVE. */
-export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env, guardQuery?:Query): Promise<CalendarWrite> {
+export async function applyCalendarPlan(payload: Record<string, string> | undefined, fetchImpl: typeof fetch = fetch, env: NodeJS.ProcessEnv | (CalendarEnv & { CALENDAR_SYNC_ENABLED?: string; CALENDAR_SYNC_REAL_JOBS?: string; PLATFORM_AUTOMATION_LIVE?: string; PLATFORM_TEST_ONLY_JOBS?: string }) = process.env, guardQuery?:Query,scope?:LegacyWorkflowScope): Promise<CalendarWrite> {
   const eventId = realCalendarEventId(payload?.event ?? "");
   if (!calendarSyncEnabled(env)) return { action: "skipped", created: false, eventId, reason: "Calendar sync is off." };
   const realJobs = calendarSyncRealJobs(env) || realSwitchOn(env, "calendar");
@@ -107,12 +108,19 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
     return { action: "skipped", created: false, eventId, reason: "Calendar credentials are not set." };
   }
   try {
+    const fenceEnv=env as Record<string,string|undefined>;
+    const required=fenceEnv.PLATFORM_WORKFLOW_RUNTIME_ENABLED==="1"||fenceEnv.PLATFORM_WORKFLOW_LEGACY_FENCE_REQUIRED==="1";
+    if(required&&!guardQuery)throw Error("Legacy calendar authority query required.");
+    const fenced=guardQuery?await workflowFenceInstalled(guardQuery,fenceEnv):false;
+    if(fenced&&(!scope||await legacyWorkflowHeld(guardQuery!,scope.jobId,scope.business)))throw Error("Legacy calendar job held.");
+    if(fenced)await assertLegacyWorkflowEvent(guardQuery!,eventId);
     const n2=await openN2Runtime(guardQuery,env);
     if(n2)await assertN2CalendarEvent(n2,eventId);
     const token = await accessToken(creds, fetchImpl);
     const calendar = encodeURIComponent(payload.calendar);
     if (payload.action === "delete") {
       if (!eventId) return { action: "skipped", created: false, eventId: "", reason: "No event to delete." };
+      if(fenced){if(!scope||await legacyWorkflowHeld(guardQuery!,scope.jobId,scope.business))throw Error("Legacy calendar job held.");await assertLegacyWorkflowEvent(guardQuery!,eventId);}
       const response = await fetchImpl(`https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
@@ -147,6 +155,7 @@ export async function applyCalendarPlan(payload: Record<string, string> | undefi
       claimed = resolved.claimed;
     }
     if(n2)await assertN2CalendarEvent(n2,target);
+    if(fenced){if(!scope||await legacyWorkflowHeld(guardQuery!,scope.jobId,scope.business))throw Error("Legacy calendar job held.");await assertLegacyWorkflowEvent(guardQuery!,target);}
     const patching = Boolean(target);
     const url = patching
       ? `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(target)}`

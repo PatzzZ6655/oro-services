@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePreventTodayPullRefresh } from "@/components/jobs/today-pull-guard";
+import {operationalWorkLabel} from "@/lib/platform/workflow/display";
 import { statusDisplayLabel } from "@/lib/jobs-app/status-display";
 import { dailyQueueScope, dailyRecordNeedsReview } from "@/lib/jobs-app/daily-queue-scope";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -228,13 +229,13 @@ export function HomeScreen() {
               <Link href={item.href} {...(item.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="block min-[1100px]:hidden">
                 <span className="block text-base font-semibold">{item.address}</span>
                 <span className="mt-1 block text-sm text-neutral-600">{brand} · {contact}</span>
-                <span className="mt-1 block text-sm">{statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
+                <span className="mt-1 block text-sm">{job?.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
                 <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">Next: {item.label}</span>
               </Link>
               <button type="button" aria-pressed={selected} onClick={() => setFocusedKey(key)} className="hidden w-full rounded text-left focus-visible:outline focus-visible:outline-2 min-[1100px]:block">
                 <span className="block break-words text-base font-semibold">{item.address}</span>
                 <span className="mt-1 block text-xs text-neutral-600">{brand}</span>
-                <span className="mt-1 block text-sm text-neutral-700">{statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
+                <span className="mt-1 block text-sm text-neutral-700">{job?.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
                 <span className="mt-1 block text-sm font-semibold">Next: {item.label}</span>
               </button>
               <details className="mt-2">
@@ -290,7 +291,7 @@ function TodayFocusPanel({ row, job, stale }: { row: TodoRow; job: TodoJob; stal
     <section className="mt-5 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-4">
       <p className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Next step</p>
       <h3 className="mt-1 text-lg font-semibold">{row.label}</h3>
-      <p className="mt-1 text-sm text-neutral-600">Status: {statusDisplayLabel(job.status ?? "") || "Needs review"}</p>
+      <p className="mt-1 text-sm text-neutral-600">Status: {job.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job.status ?? "") || "Needs review"}</p>
       {stale ? <p role="alert" className="mt-3 text-sm text-amber-900">Last available data. Refresh before acting.</p> :
         <div className="mt-4 flex flex-wrap gap-2">
           <Link href={row.href} {...(row.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="inline-flex min-h-11 items-center rounded-lg bg-black px-4 text-sm font-semibold text-white">{row.href.startsWith("/jobs/job/") ? "Open work order" : row.label}</Link>

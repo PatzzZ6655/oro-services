@@ -1,3 +1,5 @@
+import {loadWorkflowOverlay,applyWorkflowOverlay} from "@/lib/platform/workflow/surface-overlay";
+import {visibleA12Snapshot} from "./workflow-overlay";
 import {a12Enabled} from "@/lib/platform/workbench/a12/schema";
 import {openA12Query} from "@/lib/platform/workbench/a12/runtime";
 import {loadA12State,emptyA12State} from "@/lib/platform/workbench/a12/store";
@@ -17,11 +19,22 @@ function sampleSources(error: string): SourceHealthChip[] {
   ];
 }
 
-export async function workbenchBootstrap(url: string): Promise<WorkbenchSnapshot> {
+export async function workbenchBootstrap(url: string,email?:string): Promise<WorkbenchSnapshot> {
   const parsed = new URL(url);
   const business = parseWorkbenchBusiness(parsed.searchParams.get("business"));
-  if(a12Enabled()){try{return a12Snapshot(await loadA12State(await openA12Query()),business)}catch{return a12Snapshot(emptyA12State(),business)}}
+  if(a12Enabled()){
+    try{
+      const query=await openA12Query();
+      const state=await loadA12State(query);
+      if(email===undefined)return a12Snapshot(state,business);
+      return visibleA12Snapshot(state,query,email,business);
+    }catch(e){if(email!==undefined)throw e;return a12Snapshot(emptyA12State(),business)}
+  }
   const platform = await readPlatformWorkbench();
+  if(email!==undefined&&platform.mode==="live"){
+    const overlay=await loadWorkflowOverlay(email);
+    if(overlay.size)platform.jobs=applyWorkflowOverlay(platform.jobs,overlay);
+  }
   const last = lastWorkbenchSyncState();
 
   if (platform.mode !== "live") {

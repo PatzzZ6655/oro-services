@@ -9,6 +9,7 @@ import { catchUpDoLabel, copyJobLabel, deskBookLabel, deskChangeTimeLabel, deskW
 import { scheduleHref, schedulePanelOffer } from "@/lib/job-status/booking-plan";
 import { mapsHref } from "@/lib/jobs-app/address";
 import { formatWorkList } from "@/lib/jobs-app/tenant-text";
+import {operationalWorkLabel} from "@/lib/platform/workflow/display";
 import { deskStepItems, jobStepLinks, type DeskStepItem } from "@/lib/jobs-app/next-step";
 import {
   deskAmountInc,
@@ -40,6 +41,7 @@ const stepsWidth = 148;
 function deskFacts(row: DeskRow) {
   return {
     status: row.status,
+    operationalWorkflow:row.operationalWorkflow,
     scheduled: row.scheduled,
     departedAt: row.departSkippedAt ? "" : row.departedOn,
     departSkippedAt: row.departSkippedAt,
@@ -164,7 +166,7 @@ function DeskTableRow({ row, today, open, onOpen }: { row: DeskRow; today: strin
         <WorkBlock description={row.description ?? ""} />
       </td>
       <td className={cell}>
-        <StatusBlock status={row.status} main={row.main} />
+        <StatusBlock status={row.status} main={row.main} operationalWorkflow={row.operationalWorkflow} />
       </td>
       <td className={`${cell} text-sm`}>
         <Schedule scheduled={row.scheduled ?? ""} today={today} />
@@ -205,7 +207,7 @@ function DeskPanelHead({
           <div className="flex flex-wrap items-center gap-2">
             <CompanyBadge business={row.business} />
             {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
-            <StatusBlock status={row.status} main={row.main} />
+            <StatusBlock status={row.status} main={row.main} operationalWorkflow={row.operationalWorkflow} />
           </div>
           <h2 id={titleId} className="mt-2 text-lg font-semibold text-brand-navy">{readableJobHeading(row.address, row.description ?? "", row.title)}</h2>
           {showMaps === false ? null : (
@@ -387,7 +389,8 @@ function CompanyBadge({ business }: { business: DeskRow["business"] }) {
   );
 }
 
-function StatusBlock({ status, main }: { status: string; main: DeskRow["main"] }) {
+function StatusBlock({ status, main, operationalWorkflow }: { status: string; main: DeskRow["main"]; operationalWorkflow?:DeskRow["operationalWorkflow"] }) {
+  if(operationalWorkflow)return <span className="block text-sm font-medium">{operationalWorkLabel(operationalWorkflow)}</span>;
   const pill = main ? deskMainLabels[main] : "";
   const detail = statusDetailShown(pill, status);
   if (!main) return <span className="text-sm">{statusDisplayLabel(status)}</span>;
@@ -508,7 +511,7 @@ function PhoneCard({ row, today, onOpen }: { row: DeskRow; today: string; onOpen
       <button type="button" aria-label={`Quick details for ${place}`} onClick={onOpen} className="absolute inset-0" />
       <div className="pointer-events-none relative z-10 py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBlock status={row.status} main={row.main} />
+          <StatusBlock status={row.status} main={row.main} operationalWorkflow={row.operationalWorkflow} />
           <CompanyBadge business={row.business} />
           {row.test ? <span className="rounded border border-black px-1 text-xs font-semibold">TEST</span> : null}
         </div>

@@ -109,6 +109,17 @@ BEGIN
  (OLD.notion_id,OLD.business,OLD.scheduled_at,OLD.completed_at,OLD.departed_at,OLD.status) IS DISTINCT FROM
  (NEW.notion_id,NEW.business,NEW.scheduled_at,NEW.completed_at,NEW.departed_at,NEW.status)
  THEN RAISE EXCEPTION 'workflow job schedule fenced'; END IF;
+ -- Additional legacy workflow projections may not bypass the typed visit
+ -- state through a second status field, calendar pointer, or contact flag.
+ IF (workflow_rel.protected(OLD.notion_id) OR workflow_rel.protected(NEW.notion_id)) AND EXISTS(
+ SELECT 1 FROM unnest(ARRAY['status_raw','status_main','status_sub','scheduled_end','google_calendar_event_id',
+  'key_pickup_on','keys_returned','keys_returned_at','key_collect_date','key_collect_time','key_collect_event_id',
+  'key_return_date','key_return_time','key_return_event_id','waiting_follow_date','waiting_follow_time','waiting_event_id',
+  'scheduled_email_send','last_schedule_emailed','schedule_recipient','schedule_contact_name','schedule_contact_phone',
+  'first_booking_sms_at','reminder_paused_at','rework','contact_state','contact_party','intro_email_status',
+  'neighbour_contacted','neighbour_contacted_at','inactive']) AS protected_column(key)
+ WHERE to_jsonb(OLD)->protected_column.key IS DISTINCT FROM to_jsonb(NEW)->protected_column.key)
+ THEN RAISE EXCEPTION 'workflow legacy projection fenced'; END IF;
  RETURN NEW;
 END $$;
 CREATE TRIGGER wf_job_guard BEFORE INSERT OR UPDATE OR DELETE ON platform.jobs FOR EACH ROW EXECUTE FUNCTION workflow_rel.guard_job();

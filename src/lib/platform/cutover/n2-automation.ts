@@ -1,5 +1,6 @@
 import "server-only";
 import type {Query} from "@/lib/jobs/queries";
+import {workflowFenceInstalled,legacyWorkflowHeld} from "@/lib/platform/workflow/legacy-fence";
 import {openN2Runtime} from "./n2-runtime";
 import {readN2DatabaseIdentity,n2WorkingIdentity,n2LoopbackIdentity,n2FormalSchemaReady} from "./n2-formal-schema";
 import {recordN2HoldEvidence,recordN2FormalHoldEvidence,type N2HoldFlow} from "./n2-hold-review";
@@ -12,12 +13,18 @@ export type N2AutomationGuard=(jobId:string|null|undefined,observation?:N2HoldOb
  * This is NOT an external-send lock: N2 transitions still require the actual
  * runtime maintenance fence and drain covering every producer/consumer. */
 export async function openN2AutomationGuard(query?:Query|null,env:object=process.env,fixtureHoldCapture=false,scheduledProducer=false):Promise<N2AutomationGuard|null>{
- const runtime=await openN2Runtime(query,{...process.env,...env});
- if(!runtime)return null;
+ const effectiveEnv={...process.env,...env};
+ const runtime=await openN2Runtime(query,effectiveEnv);
+ const workflowQuery=query??runtime;
+ const workflowEnv=effectiveEnv as Record<string,string|undefined>;
+ const requiresWorkflow=workflowEnv.NODE_ENV==="production"||workflowEnv.PLATFORM_WORKFLOW_RUNTIME_ENABLED==="1"||workflowEnv.PLATFORM_WORKFLOW_LEGACY_FENCE_REQUIRED==="1";
+ if(requiresWorkflow&&!workflowQuery)throw Error("Legacy automation authority is unavailable.");
+ const workflowFence=requiresWorkflow&&workflowQuery?await workflowFenceInstalled(workflowQuery,workflowEnv):false;
+ if(!runtime&&!workflowFence)return null;
  // After the formal registry is separately migrated and a job enrolled,
  // capture cannot be silently toggled off for scheduled producers.
  let formalCapture=false,formalFixture=false;
- if(scheduledProducer||fixtureHoldCapture){
+ if(runtime&&(scheduledProducer||fixtureHoldCapture)){
    const identity=await readN2DatabaseIdentity(runtime);
    if(fixtureHoldCapture){
      if(!n2LoopbackIdentity(identity))throw Error("N2 fixture capture target refused");
@@ -36,6 +43,10 @@ export async function openN2AutomationGuard(query?:Query|null,env:object=process
    }
  }
  return async (jobId,observation)=>{
+  // A separate operational workflow is not a source-transfer record. Hold
+  // its legacy notifications without corrupting the N2 evidence queue.
+  if(workflowFence&&(!jobId||await legacyWorkflowHeld(workflowQuery!,jobId)))return true;
+  if(!runtime)return false;
   const id=(jobId??"").trim().toLowerCase().replace(/-/g,"");
   if(!/^[0-9a-f]{32}$/.test(id)){
     if((fixtureHoldCapture||formalCapture)&&!observation?.dryRun)throw Error("N2 scheduled hold identity is unbound");

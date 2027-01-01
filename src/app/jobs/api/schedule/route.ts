@@ -1,3 +1,6 @@
+import {workflowScheduleRuntime} from "@/lib/platform/workflow/runtime";
+import {loadWorkflowOverlay,workflowSurfaceKey,applyWorkflowOverlay} from "@/lib/platform/workflow/surface-overlay";
+import {jobsCookieValue} from "@/lib/jobs-app/session";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth/current";
@@ -50,10 +53,18 @@ export async function GET(request: Request): Promise<Response> {
   const jobId = (url.searchParams.get("job") ?? "").trim();
   const token = url.searchParams.get("t") ?? "";
   if (!(await allowed(jobId, token))) return jobsJson({ ok: false, message: "Sign in again." }, 401);
-  if (jobId) return jobsJson(await oneJob(jobId, url.searchParams.get("business") ?? ""));
+  const session=await readJobsSession(jobsCookieValue(request));
+  let overlay:Awaited<ReturnType<typeof loadWorkflowOverlay>>;
+  try{overlay=await loadWorkflowOverlay(session?.email??"");}catch{return jobsJson({ok:false,message:"Workflow status could not be verified."},503);}
+  if (jobId) {
+    const raw=url.searchParams.get("business")??"";
+    if((isBusiness(raw)&&overlay.has(workflowSurfaceKey(raw,jobId)))||(!isBusiness(raw)&&(["emoro","emporo"] as const).some(b=>overlay.has(workflowSurfaceKey(b,jobId)))))
+      return jobsJson({ok:false,message:"Open the job workspace to manage this visit."},409);
+    return jobsJson(await oneJob(jobId, raw));
+  }
   const listed = await listNoteJobs();
   if (listed.jobs.length === 0 && listed.message) return jobsJson({ ok: false, message: listed.message }, listed.status || 503);
-  const jobs: ScheduleJob[] = listed.jobs.flatMap((job) => {
+  const jobs: ScheduleJob[] = applyWorkflowOverlay(listed.jobs,overlay).filter(job=>!job.operationalWorkflow).flatMap((job) => {
     if (job.business !== "emoro" && job.business !== "emporo") return [];
     return [{ id: job.jobId, business: job.business, address: job.address, tenant: job.tenant, customer: job.customer, title: job.title, status: job.status, scheduled: job.scheduled, emergency: job.emergency === true, contactParty: job.contactParty || "tenant", vacant: job.vacant === true }];
   });
@@ -62,7 +73,9 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   await connection();
+  const workflowRequest=request.clone();
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if(body?.mode==="workflow")return workflowScheduleRuntime()(workflowRequest);
   const jobId = typeof body?.jobId === "string" ? body.jobId.trim() : "";
   const token = typeof body?.token === "string" ? body.token : "";
   if (!(await allowed(jobId, token))) return jobsJson({ ok: false, message: "Sign in again." }, 401);
@@ -71,6 +84,11 @@ export async function POST(request: Request): Promise<Response> {
   if (!isBusiness(business) || !jobId || (action !== "book" && action !== "change" && action !== "add" && action !== "cancel" && action !== "reply" && action !== "next" && action !== "agreed")) {
     return jobsJson({ ok: false, message: "Choose a job." }, 400);
   }
+  try{
+    const session=await readJobsSession(jobsCookieValue(request));
+    const overlay=await loadWorkflowOverlay(session?.email??"",undefined,business);
+    if(overlay.has(workflowSurfaceKey(business,jobId)))return jobsJson({ok:false,message:"Use the verified workflow for this visit. Nothing sent."},409);
+  }catch{return jobsJson({ok:false,message:"Workflow status could not be verified."},503);}
   const text = (value: unknown) => typeof value === "string" ? value : "";
   if (action === "next" || action === "agreed") {
     const opened = await openChaseQuery();

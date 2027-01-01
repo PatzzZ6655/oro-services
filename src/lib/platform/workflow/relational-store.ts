@@ -10,6 +10,24 @@ type ItemRow={id:string;description:string;location:string|null;authority:WorkIt
 type VisitRow={id:string;wf_org:string|null;wf_business:Business|null;visit_date:string;visit_time:string;wf_status:WorkVisit["status"];wf_revision:number;wf_access:WorkVisit["access"];wf_access_evidence:string|null;wf_appointment_evidence:string|null};
 const eq=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const s=(x:string|null)=>x??undefined;
+/** Shared data decoder. Read callers must use an authenticated, scoped,
+ * connection-bound read-only snapshot; command caller holds canonical lock. */
+export async function loadScopedWorkCase(tx:Query,scope:CaseIdentity,lock=false){
+  const args=[scope.orgId,scope.legalEntityId,scope.jobId];
+  const j=await tx<ScopedJob>(`SELECT notion_id,business,wf_org,wf_phase,wf_authority_revision,wf_case_revision FROM platform.jobs WHERE wf_org=$1 AND business=$2 AND notion_id=$3 ${lock?"FOR UPDATE":""}`,args);
+  if(j.length!==1||!j[0])throw Error("Relational job unavailable.");
+  const row=j[0];
+  const items=(await tx<ItemRow>(`SELECT id,description,location,authority,approval_ref,progress,charging,payer_id,blockers,report_required FROM workflow_rel.work_item WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY id`,args)).map((v):WorkItem=>({...scope,id:v.id,description:v.description,location:s(v.location),authority:v.authority,approvalRef:s(v.approval_ref),progress:v.progress,charging:v.charging,payerId:s(v.payer_id),blockers:v.blockers,reportRequired:v.report_required}));
+  const allVisits=await tx<VisitRow>(`SELECT id,wf_org,wf_business,visit_date,visit_time,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence FROM platform.job_visits WHERE job_id=$1 ORDER BY position,id`,[scope.jobId]);
+  if(allVisits.some(v=>v.wf_org!==scope.orgId||v.wf_business!==scope.legalEntityId||v.wf_revision===null))throw Error("Historical visit needs explicit classification.");
+  const links=await tx<{visit_id:string;item_id:string}>(`SELECT visit_id,item_id FROM workflow_rel.visit_item WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY visit_id,item_id`,args);
+  const h=await tx<{visit_id:string;revision:number;status:WorkVisit["status"];date:string|null;time:string|null;appointment_evidence:string|null;reason:string}>(`SELECT visit_id,revision,status,date,time,appointment_evidence,reason FROM workflow_rel.visit_history WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY visit_id,revision`,args);
+  const visits=allVisits.map((v):WorkVisit=>({...scope,id:v.id,itemIds:links.filter(l=>l.visit_id===v.id).map(l=>l.item_id),status:v.wf_status,access:v.wf_access,accessEvidenceRef:s(v.wf_access_evidence),appointmentEvidenceRef:s(v.wf_appointment_evidence),revision:v.wf_revision,date:v.visit_date||undefined,time:v.visit_date?v.visit_time:undefined,history:h.filter(x=>x.visit_id===v.id).map(x=>({revision:x.revision,status:x.status,date:s(x.date),time:s(x.time),appointmentEvidenceRef:s(x.appointment_evidence),reason:x.reason}))}));
+  const facts:CaseFacts={identity:scope,revision:row.wf_case_revision,items,visits};
+  checkedCase(facts,scope);
+  return {row,facts,args};
+}
+
 /** Relational workflow adapter shared by the runtime and the isolated PG harness.
  * The caller MUST supply a pinned role/target attestation inside each transaction.
  * No default credential, fallback, connection, schema creation or provider call. */
@@ -26,18 +44,7 @@ export function createRelationalWorkflowStore(query:Query,attest:(tx:Query,scope
   if(!eq(aliases,recheck))throw Error("Canonical identity changed.");
   await assertN2CalendarJob(tx,{jobId:scope.jobId,business:scope.legalEntityId});
   if(authorizeLocked)await authorizeLocked(tx,scope);
-  const args=[scope.orgId,scope.legalEntityId,scope.jobId];
-  const j=await tx<ScopedJob>(`SELECT notion_id,business,wf_org,wf_phase,wf_authority_revision,wf_case_revision FROM platform.jobs WHERE wf_org=$1 AND business=$2 AND notion_id=$3 FOR UPDATE`,args);
-  if(j.length!==1||!j[0])throw Error("Relational job unavailable.");
-  const row=j[0];
-  const items=(await tx<ItemRow>(`SELECT id,description,location,authority,approval_ref,progress,charging,payer_id,blockers,report_required FROM workflow_rel.work_item WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY id`,args)).map((v):WorkItem=>({...scope,id:v.id,description:v.description,location:s(v.location),authority:v.authority,approvalRef:s(v.approval_ref),progress:v.progress,charging:v.charging,payerId:s(v.payer_id),blockers:v.blockers,reportRequired:v.report_required}));
-  const allVisits=await tx<VisitRow>(`SELECT id,wf_org,wf_business,visit_date,visit_time,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence FROM platform.job_visits WHERE job_id=$1 ORDER BY position,id`,[scope.jobId]);
-  if(allVisits.some(v=>v.wf_org!==scope.orgId||v.wf_business!==scope.legalEntityId||v.wf_revision===null))throw Error("Historical visit needs explicit classification.");
-  const links=await tx<{visit_id:string;item_id:string}>(`SELECT visit_id,item_id FROM workflow_rel.visit_item WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY visit_id,item_id`,args);
-  const h=await tx<{visit_id:string;revision:number;status:WorkVisit["status"];date:string|null;time:string|null;appointment_evidence:string|null;reason:string}>(`SELECT visit_id,revision,status,date,time,appointment_evidence,reason FROM workflow_rel.visit_history WHERE org_id=$1 AND business=$2 AND job_id=$3 ORDER BY visit_id,revision`,args);
-  const visits=allVisits.map((v):WorkVisit=>({...scope,id:v.id,itemIds:links.filter(l=>l.visit_id===v.id).map(l=>l.item_id),status:v.wf_status,access:v.wf_access,accessEvidenceRef:s(v.wf_access_evidence),appointmentEvidenceRef:s(v.wf_appointment_evidence),revision:v.wf_revision,date:v.visit_date||undefined,time:v.visit_date?v.visit_time:undefined,history:h.filter(x=>x.visit_id===v.id).map(x=>({revision:x.revision,status:x.status,date:s(x.date),time:s(x.time),appointmentEvidenceRef:s(x.appointment_evidence),reason:x.reason}))}));
-  const facts:CaseFacts={identity:scope,revision:row.wf_case_revision,items,visits};
-  checkedCase(facts,scope);
+  const {row,facts,args}=await loadScopedWorkCase(tx,scope,true);
   let saved=false;
   return fn({authority:{kind:"verified",authority:{...scope,phase:row.wf_phase,revision:row.wf_authority_revision}},facts,
    receipt:async id=>{

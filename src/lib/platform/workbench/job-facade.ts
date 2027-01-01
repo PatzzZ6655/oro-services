@@ -1,3 +1,4 @@
+import {operationalWorkLabel} from "@/lib/platform/workflow/display";
 import { mapsHref, shortAddress } from "@/lib/jobs-app/address";
 import { firstName } from "@/lib/jobs-app/contact-groups";
 import { deskMainLabels, deskMainOf, deskMainTone } from "@/lib/jobs-app/desk-list";
@@ -31,7 +32,8 @@ export function isUrgentJob(job: Pick<JobCoreRecord, "priority" | "status">): bo
   return /\b(urgent|safety|emergency|gas leak|high)\b/.test(haystack);
 }
 
-export function isActiveJob(job: Pick<JobCoreRecord, "status">): boolean {
+export function isActiveJob(job: Pick<JobCoreRecord, "status"|"operationalWorkflow">): boolean {
+  if(job.operationalWorkflow?.needsAction)return true;
   const main = deskMainOf(job.status);
   if (!main) return true;
   return !closedMain.has(main);
@@ -63,6 +65,7 @@ function smsHelperHref(job: JobCoreRecord): string {
 /** Workbench suggestions respect the current official workflow stage without
  * inventing completed historical steps. The job detail retains its full checklist. */
 export function workbenchNextStepLabel(job: JobCoreRecord): string {
+  if(job.operationalWorkflow)return job.operationalWorkflow.nextLabel;
   const status = job.status.trim();
   const main = deskMainOf(status);
   if (!status || !main) return "Confirm job status";
@@ -108,20 +111,20 @@ export function toTrackerJobCard(
   extras: { bookingUnverified?: boolean } = {},
 ): TrackerJobCard {
   const hideTenant = job.vacant === true || hidePlaceholderTenant(job.tenantName, job.tenantPhone);
-  const main = deskMainOf(job.status);
+  const main = job.operationalWorkflow?.needsAction?"in_progress":deskMainOf(job.status);
   const rawAddress = shortAddress(job.address) || job.address.trim();
   const addressUsable = Boolean(rawAddress && /[a-z]/i.test(rawAddress));
   const displayAddress = addressUsable ? rawAddress : "Address needs verification";
   const updatedAt = job.updatedAt || job.createdAt || "";
-  const verified = job.bookingConfirmed === true && Boolean(job.calendarEventId?.trim() || job.scheduled?.trim());
-  const bookingBadge = extras.bookingUnverified ? "unverified" : verified ? "verified" : "none";
+  const verified = job.operationalWorkflow?job.operationalWorkflow.visits.length>0:job.bookingConfirmed === true && Boolean(job.calendarEventId?.trim() || job.scheduled?.trim());
+  const bookingBadge = job.operationalWorkflow?verified?"verified":"none":extras.bookingUnverified ? "unverified" : verified ? "verified" : "none";
   return {
     jobId: job.jobId,
     business: job.business,
     companyLabel: companyLabel(job.business),
     companyTone: companyTone(job.business),
     status: job.status,
-    statusLabel: statusDisplayLabel(job.status) || job.status,
+    statusLabel: job.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job.status) || job.status,
     statusMain: main,
     statusTone: main ? deskMainTone[main] : "bg-slate-200 text-slate-800",
     nextStep: workbenchNextStepLabel(job),
@@ -129,7 +132,7 @@ export function toTrackerJobCard(
     mapsHref: addressUsable ? mapsHref(job.address.trim() || rawAddress) : "",
     tenantFirstName: hideTenant ? "" : firstName(job.tenantName),
     tenantPhone: hideTenant ? "" : (job.tenantPhone.trim() ? formatPhone(job.tenantPhone) : ""),
-    smsHref: hideTenant ? "" : smsHelperHref(job),
+    smsHref: hideTenant || job.operationalWorkflow ? "" : smsHelperHref(job),
     hideTenant,
     urgent: isUrgentJob(job),
     bookingBadge,
@@ -139,7 +142,7 @@ export function toTrackerJobCard(
     invoiceHref: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${job.business}&from=workbench&invoice=1`,
     reportHref: `/jobs/reports/plumbing?business=${job.business}&jobId=${encodeURIComponent(job.jobId)}`,
     jobHref: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
-    workOrderNumber:job.workOrderNumber,scheduledAt:job.scheduled,
+    workOrderNumber:job.workOrderNumber,scheduledAt:job.operationalWorkflow?job.operationalWorkflow.visits[0]?.date??"":job.scheduled,
   };
 }
 

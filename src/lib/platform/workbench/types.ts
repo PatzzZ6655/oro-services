@@ -35,6 +35,7 @@ export type WorkbenchTab = (typeof workbenchTabs)[number];
 export type WorkbenchBusinessFilter = "all" | Business;
 
 export type JobCoreRecord = {
+  operationalWorkflow?:import("@/lib/platform/workflow/display").OperationalDisplay;
   jobId: string;
   business: Business;
   status: string;

@@ -46,6 +46,7 @@ export type JobContact = {
 };
 
 export type JobRecord = {
+  operationalWorkflow?:import("@/lib/platform/workflow/display").OperationalDisplay;
   business: Business;
   jobId: string;
   title: string;

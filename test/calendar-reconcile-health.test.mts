@@ -21,7 +21,7 @@ test("health is explicit and distinguishes intentional holds, no work, disabled 
 test("real reconciliation records failed and skipped Google writes instead of hiding them", async () => {
   const now=new Date("2026-12-08T00:00:00.000Z"), row={notion_id:"fixture-job",business:"emoro",address:"1 Fixture Road",scheduled_at:"2026-12-09T09:00:00+11:00",priority:"",google_calendar_event_id:"evt-kept",phones:"0411111111",names:"Fixture"};
   let sqlWrites=0, providerCalls=0;
-  const query=(async (sql:string)=>{ if(sql.startsWith("UPDATE"))sqlWrites++; return sql.includes("FROM platform.jobs")?[row]:[]; }) as Query;
+  const query=(async (sql:string)=>{ if(sql.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}]; if(sql.startsWith("UPDATE"))sqlWrites++; return sql.includes("FROM platform.jobs")?[row]:[]; }) as Query;
   const env:NodeJS.ProcessEnv={NODE_ENV:"test",PLATFORM_REAL_CALENDAR:"1",CALENDAR_SYNC_ENABLED:"1",GOOGLE_CALENDAR_CLIENT_ID:"synthetic",GOOGLE_CALENDAR_CLIENT_SECRET:"synthetic",GOOGLE_CALENDAR_REFRESH_TOKEN:"synthetic"};
   const failed=await reconcileRealCalendars({branch:testBranchId,query,now,env,dryRun:false,fetchImpl:async()=>{providerCalls++;return new Response(null,{status:503});}});
   assert.equal(failed.failedWrites,1); assert.equal(calendarReconcileHealth(failed).ok,false); assert.equal(sqlWrites,0); assert.equal(providerCalls,1);

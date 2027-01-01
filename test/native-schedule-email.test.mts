@@ -75,6 +75,7 @@ test("a TEST booking sends the native letter only to a test inbox, and blocks ev
   const sent: { to: string; cc: string; bcc?: string; text: string }[] = [];
   const sql: string[] = [];
   const query = (async (text: string) => {
+    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
     sql.push(text);
     if (text.includes("SELECT") && text.includes("platform.job_visits") && !text.includes("audience")) {
       return [{ id: "v1", visit_date: "2026-12-01", visit_time: "09:00", event_id: "" }];

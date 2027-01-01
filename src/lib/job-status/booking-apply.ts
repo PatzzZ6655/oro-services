@@ -1,4 +1,5 @@
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
+import {assertLegacyWorkflowJob} from "@/lib/platform/workflow/legacy-fence";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
 import { bookingMail, bookingTargetStatus, replyTargetStatus, selectUniqueVisit, type BookingAction } from "@/lib/job-status/booking-plan";
@@ -262,7 +263,7 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
     if (input.action === "cancel") {
       if (eventId) {
         const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
-        const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, "delete"));
+        const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, "delete"),fetch,process.env,input.query,{jobId,business:input.business});
         if (removed.action === "failed") return { ok: false, ...quiet, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent." };
         if (removed.action !== "skipped") calendarUpdated = true;
       }
@@ -278,7 +279,7 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
         contactPhone: phone,
       });
       plan.payload.description = makeCalendarDescription(input.tenantName, phone, "");
-      const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create", true));
+      const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create", true),fetch,process.env,input.query,{jobId,business:input.business});
       if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
         return { ok: false, ...quiet, message: "Calendar was not changed. The booking was not saved. Nothing was sent." };
       }
@@ -336,7 +337,7 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string, verif
     if (input.action === "cancel") {
       if (eventId) {
         const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: input.date || "2026-01-01", time: clock(input.time), eventId });
-        const removed = await applyCalendarPlan({ ...plan.payload, action: "delete", event: eventId, phone });
+        const removed = await applyCalendarPlan({ ...plan.payload, action: "delete", event: eventId, phone },fetch,process.env,input.query,{jobId,business:input.business});
         if (removed.action === "failed") return { ok: false, ...quiet, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent." };
         if (removed.action !== "skipped") calendarUpdated = true;
       }
@@ -364,7 +365,7 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string, verif
       phone,
       claim: "1",
       ...(eventId ? { event: eventId, action: "update" } : { action: "create" }),
-    });
+    },fetch,process.env,input.query,{jobId,business:input.business});
     if (written.action === "failed" || written.action === "skipped" || !written.eventId) {
       return { ok: false, ...quiet, message: "Calendar was not changed. The booking was not saved. Nothing was sent." };
     }
@@ -408,6 +409,7 @@ async function saveRealCalendarBooking(input: BookingWrite, phone: string, verif
         phone,
       });
       if (mailPlan.send) {
+        await assertLegacyWorkflowJob(input.query,{jobId,business:input.business});
         mailed = await input.sendMail({ to: mailPlan.to, cc: mailPlan.cc, bcc: mailPlan.bcc, subject: mailPlan.subject, text: mailPlan.text, threadId: "" }).catch(() => false);
       }
     }
@@ -448,6 +450,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
   const jobId = input.jobId.trim();
   const dated = /^\d{4}-\d{2}-\d{2}$/.test(input.date);
   if (!jobId || (!dated && input.action !== "cancel")) return { ok: false, message: "Choose a date.", mailed: false, stamp: "", status: "" };
+  await assertLegacyWorkflowJob(input.query,{jobId,business:input.business});
   const authority=await openN2Runtime(input.query);
   if(authority)await assertN2CalendarJob(authority,{jobId,business:input.business});
   // Pre-read authoritative identity/date before an external calendar action.
@@ -530,7 +533,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
       time: clock(changed.time),
       eventId,
     });
-    const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create"));
+    const written = await applyCalendarPlan(calendarPayload(plan.payload, phone, eventId, excludeEvents, eventId ? "update" : "create"),fetch,process.env,input.query,{jobId,business:input.business});
     if (written.action === "failed") {
       return { ok: false, message: "The calendar was not updated. The booking was not saved. Nothing was sent.", mailed: false, stamp: "", status: "" };
     }
@@ -545,7 +548,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
     if (cancelEvent) {
       const excludeEvents = siblingEventIds(visits, cancelTarget?.id ?? "", jobEvent, firstId);
       const plan = shadowVisitPlan({ id: jobId, business: input.business, address, date: cancelTarget?.date || input.date || "2026-01-01", time: clock(cancelTarget?.time || input.time), eventId: cancelEvent });
-      const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, cancelEvent, excludeEvents, "delete"));
+      const removed = await applyCalendarPlan(calendarPayload(plan.payload, phone, cancelEvent, excludeEvents, "delete"),fetch,process.env,input.query,{jobId,business:input.business});
       if (removed.action === "failed") {
         return { ok: false, message: "The calendar event was not removed. The booking was not cancelled. Nothing was sent.", mailed: false, stamp: "", status: "" };
       }
@@ -618,6 +621,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
     });
     let mailed = false;
     if (plan.send && input.sendMail) {
+      await assertLegacyWorkflowJob(input.query,{jobId,business:input.business});
       mailed = await input.sendMail({ to: plan.to, cc: "", bcc: "", subject: plan.subject, text: plan.text, threadId: "" }).catch(() => false);
     }
     if (mailed) await rememberScheduleEmail(input.query, jobId, input.business, input.actor);
@@ -648,6 +652,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
   });
   let mailed = false;
   if (nativeScheduleEmail() && mail?.send && input.sendMail && scheduleMailAllowed(phone, mail.to)) {
+    await assertLegacyWorkflowJob(input.query,{jobId,business:input.business});
     mailed = await input.sendMail({ to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.body, threadId: input.threadId ?? "" });
   }
   if (mailed) await rememberScheduleEmail(input.query, jobId, input.business, input.actor);

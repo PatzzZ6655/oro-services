@@ -1,3 +1,6 @@
+import {loadWorkflowOverlay,workflowSurfaceKey,protectedWorkflowEvents} from "@/lib/platform/workflow/surface-overlay";
+import type {WorkflowOverlay} from "@/lib/platform/workflow/surface-overlay";
+import {jobsCookieValue,readJobsSession} from "@/lib/jobs-app/session";
 import { connection } from "next/server";
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
 import { calendarViewEnabled, cardsFromRows, googleCards, loadUnscheduled, loadVisitRows } from "@/lib/jobs-app/calendar-feed";
@@ -36,10 +39,18 @@ export async function GET(request: Request): Promise<Response> {
   if (!opened || opened.branch === productionBranchId || opened.branch !== testBranchId) {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "The copy database could not be read." });
   }
+  let workflowOverlay:WorkflowOverlay;
+  try{
+    const session=await readJobsSession(jobsCookieValue(request));
+    workflowOverlay=await loadWorkflowOverlay(session?.email??"",opened.query);
+  }catch{return jobsJson({enabled:true,visits:[],google:[],googleError:"Workflow status could not be verified."},503);}
   const url = new URL(request.url);
   const slotJob = cleanJobId(url.searchParams.get("slot"));
   const slotBusiness = url.searchParams.get("business") ?? "";
-  if (slotJob && isBusiness(slotBusiness)) return jobsJson(await slotFacts(slotJob, slotBusiness));
+  if (slotJob && isBusiness(slotBusiness)) {
+    if(workflowOverlay.has(workflowSurfaceKey(slotBusiness,slotJob)))return jobsJson({ok:false,message:"Review the verified visit in the job workspace."},409);
+    return jobsJson(await slotFacts(slotJob, slotBusiness));
+  }
   const from = url.searchParams.get("from") || new Date().toISOString();
   const to = url.searchParams.get("to") || new Date(Date.now() + 21 * 86400000).toISOString();
   const fromDay = shiftDay(melbourneDay(from), -1);
@@ -64,14 +75,26 @@ export async function GET(request: Request): Promise<Response> {
   } catch {
     return jobsJson({ enabled: true, visits: [], google: [], googleError: "Visits could not be read." });
   }
-  const { visits, cards } = cardsFromRows(rows, false);
-  const tray = await loadUnscheduled(opened.query, false).catch(() => []);
+  const protectedVisitIds=new Map<string,string>();
+  rows=rows.flatMap(row=>{
+    const key=workflowSurfaceKey(row.business,row.job_id);
+    if(!workflowOverlay.has(key))return [row];
+    const shown=workflowOverlay.get(key)?.visits.find(v=>v.id===row.visit_id);
+    if(!shown)return [];
+    protectedVisitIds.set(shown.id,shown.time);
+    return [{...row,visit_date:shown.date,visit_time:shown.time,job_event:"",scheduled_end:""}];
+  });
+  const { visits, cards:rawCards } = cardsFromRows(rows, false);
+  const cards=rawCards.map(c=>{const time=protectedVisitIds.get(c.id);return time!==undefined?{...c,workflowProtected:true,smsHref:"",...(time==="morning"||time==="afternoon"?{title:c.title+" · "+time}:{}),note:"Manage this visit in the job workspace."}:c;});
+  const tray = (await loadUnscheduled(opened.query, false).catch(() => [])).filter(j=>!workflowOverlay.has(workflowSurfaceKey(j.business,j.id)));
+  let heldEvents:Set<string>;
+  try{heldEvents=await protectedWorkflowEvents(opened.query,workflowOverlay)}catch{return jobsJson({enabled:true,visits:cards,google:[],googleError:"Calendar event ownership could not be verified."},503);}
   const weather = await loadWeather();
   const google = await readGoogleEvents({ timeMin: from, timeMax: to });
   if (google === "unavailable") {
     return jobsJson({ enabled: true, visits: cards, google: [], unscheduled: tray, weather, holidays: [], googleError: "Google Calendar could not be read." });
   }
-  return jobsJson({ enabled: true, visits: cards, google: googleCards(visits, google.events), unscheduled: tray, weather, holidays: google.holidays, googleError: "" });
+  return jobsJson({ enabled: true, visits: cards, google: googleCards(visits, google.events.filter(e=>!heldEvents.has(e.id))), unscheduled: tray, weather, holidays: google.holidays, googleError: "" });
 }
 
 async function slotFacts(jobId: string, business: "emoro" | "emporo") {

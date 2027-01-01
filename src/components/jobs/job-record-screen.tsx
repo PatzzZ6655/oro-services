@@ -1,5 +1,6 @@
 "use client";
 
+import {WorkflowVisitPanel} from "./workflow-visit-panel";
 import {HistoricalFinancialPanel} from "./historical-financial-panel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -382,13 +383,13 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       <header className="flex min-w-0 flex-col gap-2 border-b border-neutral-200 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <p className="font-semibold text-neutral-700">{businessLabel(business)}</p>
-          <span className="rounded-full bg-neutral-100 px-2.5 py-1 font-medium">{statusDisplayLabel(job.status) || "Needs review"}</span>
+          <span className="rounded-full bg-neutral-100 px-2.5 py-1 font-medium">{job.operationalWorkflow?nextView.stage:statusDisplayLabel(job.status) || "Needs review"}</span>
           {job.vacant || family?.access === "vacant" ? <span className="font-semibold">Vacant</span> : null}
         </div>
         <h2 className="break-words text-xl font-semibold tracking-tight min-[1100px]:text-2xl">{job.address || job.title}</h2>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-700">
           {job.address ? <a href={mapsHref(job.address)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold underline">Directions</a> : null}
-          {job.scheduled ? <span>Appointment · {job.scheduled.slice(0, 10)}</span> : null}
+          {!job.operationalWorkflow&&job.scheduled ? <span>Appointment · {job.scheduled.slice(0, 10)}</span> : null}
           {job.customer ? <span className="break-words">{job.customer}</span> : null}
         </div>
         {family?.parent || (family && family.children.length > 0) ? (
@@ -410,13 +411,14 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       {note ? <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">{note}</p> : null}
       {error ? <ErrorBanner message={error} /> : null}
       {(financialReview || financialError) && workspace !== "documents" ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">Financial records need review before acting. Open Documents for details.</p> : null}
-      <CallReturnPrompt
+      {!job.operationalWorkflow?<CallReturnPrompt
         business={business}
         jobId={id}
         job={{ jobId: id, business, status: job.status, vacant: job.vacant, hasEmail: job.contacts.some((contact) => contact.email.includes("@")) }}
-      />
-      {workspace === "work" && vacantAccess ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-950">{guidedNext(job.status, true)?.text}</p> : null}
+      />:null}
+      {workspace === "work" && vacantAccess && !job.operationalWorkflow ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-950">{guidedNext(job.status, true)?.text}</p> : null}
       <section id="job-workspace-work" aria-label="Work" className={workspace === "work" ? "grid gap-4 min-w-0 min-[1100px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1100px]:items-start" : "hidden"}>
+        {job.operationalWorkflow?<WorkflowVisitPanel display={job.operationalWorkflow} business={business} jobId={id} onReload={load}/>:<>
         <div className="flex min-w-0 flex-col gap-4">
         {reviewContact ? (
           <section className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
@@ -539,6 +541,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
         </a>
         <ActionHint id="textJob" />
         </div>
+      </>}
       </section>
       <section id="job-workspace-documents" aria-label="Documents" className={workspace === "documents" ? "flex flex-col gap-4 min-w-0" : "hidden"}>
         {financialReview||financialError?<HistoricalFinancialPanel quotes={quotes} invoices={invoices} error={financialError}/>:null}
@@ -894,6 +897,7 @@ function stepFacts(job: JobRecord, extra: {
 }) {
   return {
     status: job.status,
+    operationalWorkflow:job.operationalWorkflow,
     createdAt: job.createdAt,
     introStatus: job.introBouncedAt ? "bounced" : job.introEmailStatus,
     introAt: job.introEmailAt,
