@@ -72,6 +72,11 @@ function priceTimedGroup(
 
   const increment = items[0]!.incrementMinutes;
   const billedMinutes = roundUpToIncrement(onSiteMinutes, increment);
+  if(items.some(item=>item.actualTimeOnly===true)){
+    const first=items[0]!;
+    if(trade!=="handyman"||first.additionalRateExGstCents===null||items.some(item=>item.actualTimeOnly!==true||item.includedMinutes!==increment||item.incrementMinutes!==increment||item.additionalRateExGstCents!==first.additionalRateExGstCents||item.standardRateExGstCents!==item.additionalRateExGstCents||item.additionalRateIncGstCents!==undefined||item.gstApplicable!==first.gstApplicable))throw new Error("Incompatible actual-time tariffs. Review separately.");
+    return {billedMinutes,lines:[line({kind:"handyman_labour",tradeCategory:trade,label:`Handyman Labour (${billedMinutes} mins @ $${centsToDollarString(first.additionalRateExGstCents)} / ${increment} min${first.gstApplicable?" ex GST":""})`,amountExGstCents:(billedMinutes/increment)*first.additionalRateExGstCents,gstApplicable:first.gstApplicable})]};
+  }
   const primary = pickPrimary(items);
   const included = primary.includedMinutes ?? 60;
   const additionalRate = primary.additionalRateExGstCents;

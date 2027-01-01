@@ -80,15 +80,15 @@ export const initialServiceVersions: readonly ServiceVersion[] = [
     orgId:service.orgId,serviceId:service.serviceId,version:2,effectiveFrom:"2027-01-01",
     name:"General Plumbing Labour (30 mins Minimum)",aliases:["ordinary plumbing","general plumbing labour","standard hours","minor plumbing repair"],
     catalogueBrand:service.business,trade:service.tradeCategory,active:true,public:true,
-    rate:{kind:"timed",service:{...service,priceListWording:"General Plumbing Labour (standard hours) — $150.00 incl. GST for the first 30 minutes; $60.00 incl. GST per additional 30 minutes. Materials and specialist services separate.",taxInvoiceWording:"General Plumbing Labour (30 mins Minimum)",standardRateExGstCents:13636,includedMinutes:30,incrementMinutes:30,additionalRateExGstCents:5455,additionalRateIncGstCents:6000}},
+    rate:{kind:"timed",service:{...service,priceListWording:"General Plumbing Labour (standard hours) — $150.00 incl. GST for the first 30 minutes; $30.00 incl. GST per additional 15 minutes. Materials and specialist services separate.",taxInvoiceWording:"General Plumbing Labour (30 mins Minimum)",standardRateExGstCents:13636,includedMinutes:30,incrementMinutes:15,additionalRateExGstCents:2727,additionalRateIncGstCents:3000}},
     source:"Owner-confirmed standard-hours tariff; candidate only, not installed or published",
   })),
-  ...defaultServiceCatalogue.filter(service=>service.serviceId==="emb-handy-door-hardware").map((service):ServiceVersion=>({
+  ...defaultServiceCatalogue.filter(service=>service.tradeCategory==="handyman").map((service):ServiceVersion=>({
     orgId:service.orgId,serviceId:service.serviceId,version:2,effectiveFrom:"2027-01-01",
-    name:service.taxInvoiceWording,aliases:["door hardware","gate lock","door lock","handyman repair"],
+    name:service.taxInvoiceWording,aliases:service.serviceId==="emb-handy-door-hardware"?["door hardware","gate lock","door lock","handyman repair"]:["handyman","maintenance labour","general repairs"],
     catalogueBrand:service.business,trade:service.tradeCategory,active:true,public:true,
-    rate:{kind:"timed",service:{...service,priceListWording:"Door, Gate & Lock Hardware — handyman labour $80.00 per hour ex GST in 15-minute increments. Materials are additional; see the materials policy below."}},
-    source:"Owner-confirmed materials policy; candidate only, not published",
+    rate:{kind:"timed",service:{...service,actualTimeOnly:true,standardRateExGstCents:2000,includedMinutes:15,incrementMinutes:15,additionalRateExGstCents:2000,priceListWording:service.taxInvoiceWording+" — $88.00 per hour incl. GST ($22.00 per commenced 15 minutes); no first-hour minimum. Materials and special conditions separate.",quotationWording:service.quotationWording.replace("Charged at $80.00 per hour ex GST in 15-minute increments.","Charged for actual labour time at $80.00 per hour ex GST, rounded to 15-minute increments, without a first-hour minimum.")}},
+    source:"Owner-confirmed actual handyman time and materials policy; candidate only, not published",
   })),
   ...quoteRequired.map(([serviceId,name,catalogueBrand,trade,aliases]):ServiceVersion=>({orgId:"oro",serviceId,version:1,effectiveFrom:baselineDate,name,aliases,catalogueBrand,trade,active:true,public:false,rate:{kind:"quote_required"},source:"Internal service category candidate; price not approved"})),
 ];
@@ -173,12 +173,13 @@ export function priceLibrarySelection(input:PriceSelection,rows:readonly Service
       const service=row.rate.service;
       if(service.billingUnit!=="hour"||!service.sameVisitEligible||!service.active||service.standardRateExGstCents===null||service.additionalRateExGstCents===null||!Number.isSafeInteger(service.includedMinutes)||service.includedMinutes!<=0||!Number.isSafeInteger(service.incrementMinutes)||service.incrementMinutes<=0)throw new Error("Invalid timed tariff.");
       cents(service.standardRateExGstCents);cents(service.additionalRateExGstCents);
+      if(service.actualTimeOnly!==undefined&&(service.actualTimeOnly!==true||row.trade!=="handyman"||service.includedMinutes!==service.incrementMinutes||service.standardRateExGstCents!==service.additionalRateExGstCents||service.additionalRateIncGstCents!==undefined))throw new Error("Invalid actual-time tariff.");
       if(service.additionalRateIncGstCents!==undefined&&(!service.gstApplicable||cents(service.additionalRateIncGstCents)===0||splitInclusiveGst(service.additionalRateIncGstCents).amountExGstCents!==service.additionalRateExGstCents))throw new Error("Invalid inclusive timed tariff.");
       return service;
     });
     for(const trade of ["plumbing","handyman"] as const){
       const group=catalogue.filter(service=>service.tradeCategory===trade);
-      if(group.length>1&&group.some(service=>service.incrementMinutes!==group[0]!.incrementMinutes||service.gstApplicable!==group[0]!.gstApplicable))throw new Error("Selected tariffs have incompatible same-visit rules. Review separately.");
+      if(group.length>1&&group.some(service=>service.incrementMinutes!==group[0]!.incrementMinutes||service.gstApplicable!==group[0]!.gstApplicable||(service.additionalRateIncGstCents!==undefined)!==(group[0]!.additionalRateIncGstCents!==undefined)||service.actualTimeOnly!==group[0]!.actualTimeOnly||(service.actualTimeOnly===true&&service.additionalRateExGstCents!==group[0]!.additionalRateExGstCents)))throw new Error("Selected tariffs have incompatible same-visit rules. Review separately.");
     }
     const plumbing=items.some(row=>row.trade==="plumbing");
     const handyman=items.some(row=>row.trade==="handyman");
@@ -224,10 +225,27 @@ export function priceLibrarySelection(input:PriceSelection,rows:readonly Service
 
 /** Public projection deliberately excludes costs, custom reasons, internal identifiers and snapshots. */
 export function publicServiceRates(rows:readonly ServiceVersion[]){
-  return rows.filter(row=>row.active&&row.public&&row.rate.kind!=="quote_required").map(row=>({
-    name:row.name,trade:row.trade,brand:row.catalogueBrand,
-    wording:row.rate.kind==="timed"?row.rate.service.priceListWording:row.rate.kind==="quantity"?`${row.name} — $${centsToDollarString(row.rate.rateExGstCents)} ${row.rate.gstApplicable?"ex GST":"GST not applicable"} / ${row.rate.unit.replace(/_/g," ")}`:row.rate.kind==="indicative"?`$${centsToDollarString(row.rate.minIncGstCents)}–$${centsToDollarString(row.rate.maxIncGstCents)} inc GST (indicative)`:"Quote required",
-  }));
+ const dollar=(amount:number)=>"$"+centsToDollarString(amount);
+ return rows.filter(row=>row.active&&row.public&&row.rate.kind!=="quote_required").map(row=>{
+  const rate=row.rate;
+  const name=row.name.replace(/\s*\([^)]*minimum\)$/i,"").replace(/\s*\(indicative range[^)]*\)$/i,"");
+  let wording:string;
+  if(rate.kind==="timed"){
+   const service=rate.service;
+   if(service.standardRateExGstCents===null||service.additionalRateExGstCents===null||service.includedMinutes===null)throw new Error("Incomplete timed tariff.");
+   const first=withGst(service.standardRateExGstCents,service.gstApplicable).amountIncGstCents;
+   const extra=service.additionalRateIncGstCents??withGst(service.additionalRateExGstCents,service.gstApplicable).amountIncGstCents;
+   const tax=service.gstApplicable?"incl. GST":"GST not applicable";
+   wording=service.actualTimeOnly
+    ? `${name} — ${dollar(extra)} ${tax} per commenced ${service.incrementMinutes} minutes${60%service.incrementMinutes===0?` (${dollar(extra*60/service.incrementMinutes)}/hour)`:""}; no first-hour minimum.`
+    : `${name} — ${dollar(first)} ${tax} for the first ${service.includedMinutes} minutes (minimum); ${dollar(extra)} ${tax} per additional ${service.incrementMinutes} minutes.`;
+  }else if(rate.kind==="quantity"){
+   wording=`${name} — ${dollar(withGst(rate.rateExGstCents,rate.gstApplicable).amountIncGstCents)} ${rate.gstApplicable?"incl. GST":"GST not applicable"} / ${rate.unit.replace(/_/g," ")}`;
+  }else if(rate.kind==="indicative"){
+   wording=`${name} — indicative range ${dollar(rate.minIncGstCents)}–${dollar(rate.maxIncGstCents)} incl. GST; confirm the actual price before proceeding.`;
+  }else throw new Error("Unpriced service cannot be published.");
+  return {name,trade:row.trade,brand:row.catalogueBrand,wording};
+ });
 }
 
 /** Public-facing two-column amount table; no custom reason, raw costs, IDs or source. */

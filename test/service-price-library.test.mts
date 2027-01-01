@@ -37,10 +37,10 @@ test("quantity billable only for an approved unit price; custom requires reason"
 
 test("retirement blocks old version and issued snapshot cannot change with new rate",()=>{
  const first=initialServiceVersions.find(r=>r.serviceId===handy)!;
- const input={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60}]};
+ const input={...base,asOf:"2026-12-31",attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60}]};
  const saved=priceLibrarySelection(input);
- const latest={...first,version:2,effectiveFrom:"2027-01-01",active:false};
- assert.throws(()=>priceLibrarySelection(input,[...initialServiceVersions,latest]));
+ const latest={...first,version:3,effectiveFrom:"2027-01-02",active:false};
+ assert.throws(()=>priceLibrarySelection({...input,asOf:"2027-01-02"},[...initialServiceVersions,latest]));
  assert.equal(saved.totalIncGstCents,8800);assert.equal(saved.selectedVersions[0]!.version,1);
 });
 
@@ -65,7 +65,7 @@ test("single narrative block has three headings and never silently accepts malfo
  assert.equal(parseInvoiceNarrative("extra\n"+formatted).ok,false);
 });
 
-import { validatedVersion,loadLibraryVersions,appendApprovedVersion } from "../src/lib/platform/service-catalogue/library-store";
+import { validatedVersion,loadLibraryVersions,appendApprovedVersion,buildInitialInternalLibrarySeed } from "../src/lib/platform/service-catalogue/library-store";
 import type { Query } from "../src/lib/jobs/queries";
 import { reportToEditableDraft } from "../src/lib/platform/reports/plumbing/document-draft";
 import type { PlumbingReportDraft } from "../src/lib/platform/reports/plumbing/types";
@@ -191,8 +191,8 @@ test("customer price list projection is generated from current approved library 
  const s=JSON.stringify(view);
  assert.doesNotMatch(s,/emb-fence-gate|source_ref|Historical service category|approvedBy/);
  const baseRow=initialServiceVersions.find(r=>r.serviceId===handy)!;
- const retired={...baseRow,version:2,effectiveFrom:"2027-01-01",active:false,public:false};
- assert.equal(buildVersionedPriceListView([...initialServiceVersions,retired],"oro","2027-01-01").businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,5);
+ const retired={...baseRow,version:3,effectiveFrom:"2027-01-02",active:false,public:false};
+ assert.equal(buildVersionedPriceListView([...initialServiceVersions,retired],"oro","2027-01-02").businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,5);
 });
 
 import { catalogueFormalQuoteFields } from "../src/lib/platform/quotes/online/catalogue-formal-draft";
@@ -233,13 +233,17 @@ test("live library defaults off and legacy reservation keeps exact old path whil
  assert.equal(await reserveLegacyWithCatalogueGuard(q,"fixture",async tx=>{assert.equal(tx,q);return "old";},{}),"old");
 });
 
-test("new ordinary plumbing version preserves exact $150 + $60 inclusive pricing and old rates",()=>{
+test("new ordinary plumbing version preserves exact $150 + $30 inclusive pricing and old rates",()=>{
  const general="emp-plumb-general-first-hour";
  const priced=(minutes:number,asOf="2027-01-01")=>priceLibrarySelection({...base,asOf,attendances:[{attendanceId:"general-plumbing",serviceIds:[general],plumbingMinutes:minutes}]});
  assert.equal(priced(15).totalIncGstCents,15000);
  assert.equal(priced(30).totalIncGstCents,15000);
- assert.equal(priced(31).totalIncGstCents,21000);
+ assert.equal(priced(31).totalIncGstCents,18000);
+ assert.equal(priced(45).totalIncGstCents,18000);
+ assert.equal(priced(46).totalIncGstCents,21000);
  assert.equal(priced(60).totalIncGstCents,21000);
+ assert.equal(priced(61).totalIncGstCents,24000);
+ assert.equal(priced(75).totalIncGstCents,24000);
  assert.equal(priced(90).totalIncGstCents,27000);
  assert.equal(priced(120).totalIncGstCents,33000);
  assert.equal(priced(150).totalIncGstCents,39000);
@@ -259,7 +263,7 @@ test("persisted inclusive rate retains exact gross increment and rejects incompa
  const rate=row.rate;
  const stored=validatedRate(rate,row);
  assert.deepEqual(stored,rate);
- assert.throws(()=>validatedRate({...rate,service:{...rate.service,additionalRateExGstCents:5454}},row),/Inclusive rate/);
+ assert.throws(()=>validatedRate({...rate,service:{...rate.service,additionalRateExGstCents:2726}},row),/Inclusive rate/);
 });
 
 test("stock selling price and non-stock procurement are classified, billed separately and never double counted",async()=>{
@@ -281,6 +285,12 @@ test("versioned customer Price List explains minimum, access, non-stock procurem
  const view=buildVersionedPriceListView(initialServiceVersions,"oro","2027-01-01");const copy=view.rules.map(rule=>rule.heading+" "+rule.body).join("\n");
  assert.match(copy,/cost plus 30%/);assert.match(copy,/not charged again as labour/);assert.match(copy,/brand, model or serial number/);assert.match(copy,/upper-storey/);assert.match(copy,/urgent/);assert.match(copy,/Group several small repairs/);
  assert.doesNotMatch(JSON.stringify(view),/internal only|source_ref|serviceId|CostExGstCents/);
+ const prices=view.businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).map(i=>i.wording).join("\n");
+ assert.match(prices,/\$150\.00 incl\. GST.*\$30\.00 incl\. GST/);
+ assert.match(prices,/\$22\.00 incl\. GST.*\$88\.00\/hour.*no first-hour minimum/);
+ assert.match(prices,/\$330\.00 incl\. GST.*\$33\.00 incl\. GST/);
+ assert.match(copy,/same worker’s time is not counted twice/);
+ assert.doesNotMatch(prices,/ex GST/);
 });
 
 test("new live material selection rejects unclassified legacy input without changing history",async()=>{
@@ -290,4 +300,48 @@ test("new live material selection rejects unclassified legacy input without chan
  assert.throws(()=>requireClassifiedLiveMaterials(identity,legacy),/Classify/);
  assert.equal(priceLibrarySelection(legacy).totalIncGstCents,11660);
  assert.doesNotThrow(()=>requireClassifiedLiveMaterials(identity,{...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,nonStockMaterialCostExGstCents:2000}]}));
+});
+
+test("first private seed has one real effective version per service, no old dates or public rates",()=>{
+ const day="2027-01-04";
+ const rows=buildInitialInternalLibrarySeed(day,"synthetic owner","synthetic approval");
+ assert.equal(rows.length,36);
+ assert.equal(new Set(rows.map(r=>r.serviceId)).size,36);
+ assert.equal(rows.filter(r=>r.rate.kind==="quote_required").length,30);
+ assert.equal(rows.filter(r=>r.rate.kind==="timed").length,5);
+ assert.equal(rows.filter(r=>r.rate.kind==="indicative").length,1);
+ assert.ok(rows.every(r=>r.version===1&&r.effectiveFrom===day&&!r.public));
+ assert.equal(catalogueAsOf(rows,"oro","2027-01-03").length,0);
+ assert.equal(publicServiceRates(rows).length,0);
+ assert.throws(()=>buildInitialInternalLibrarySeed("2026-12-31","owner","approval"),/backdated/);
+ assert.throws(()=>buildInitialInternalLibrarySeed(day,"","approval"));
+ const general=rows.find(r=>r.serviceId==="emp-plumb-general-first-hour")!;
+ assert.equal(priceLibrarySelection({...base,asOf:day,attendances:[{attendanceId:"fixture",serviceIds:[general.serviceId],plumbingMinutes:45}]},rows).totalIncGstCents,18000);
+});
+
+test("handyman charges actual 15-minute increments without a first-hour minimum",()=>{
+ const hardware="emb-handy-door-hardware",general="emp-plumb-general-first-hour";
+ const calc=(minutes:number,ids=[handy],date="2027-01-01")=>priceLibrarySelection({...base,asOf:date,attendances:[{attendanceId:"fixture",serviceIds:ids,handymanMinutes:minutes}]});
+ for(const [minutes,expected] of [[1,2200],[15,2200],[16,4400],[30,4400],[45,6600],[60,8800],[61,11000],[120,17600]])assert.equal(calc(minutes!).totalIncGstCents,expected);
+ const combined=calc(30,[handy,hardware]);
+ assert.equal(combined.totalIncGstCents,4400);
+ assert.equal(combined.lines.length,1);
+ assert.equal(combined.selectedVersions.length,2);
+ assert.match(combined.lines[0]!.label,/Handyman Labour.*30 mins/);
+ assert.doesNotMatch(combined.lines[0]!.label,/minimum/i);
+ assert.equal(calc(15,[handy],"2026-12-31").totalIncGstCents,8800);
+ const mixed=priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[general,handy,hardware],plumbingMinutes:30,handymanMinutes:30}]});
+ assert.equal(mixed.totalIncGstCents,19400);
+ assert.equal(mixed.subtotalExGstCents,17636);
+ assert.equal(mixed.gstCents,1764);
+ const row=initialServiceVersions.find(v=>v.serviceId===handy&&v.version===2)!;
+ const stored=validatedVersion({...row,approvedBy:"fixture",approvalRef:"fixture"});
+ assert.equal(stored.rate.kind,"timed");
+ if(stored.rate.kind!=="timed")throw Error("Expected actual-time tariff");
+ const storedRate=stored.rate;
+ assert.equal(storedRate.service.actualTimeOnly,true);
+ assert.throws(()=>validatedVersion({...stored,rate:{...storedRate,service:{...storedRate.service,includedMinutes:60}}}),/actual-time/);
+ const first=initialServiceVersions.find(v=>v.serviceId===handy&&v.version===1)!;
+ const wrong=[...initialServiceVersions.filter(v=>v.serviceId!==handy),first];
+ assert.throws(()=>priceLibrarySelection({...base,attendances:[{attendanceId:"fixture",serviceIds:[handy,hardware],handymanMinutes:30}]},wrong),/incompatible/);
 });
