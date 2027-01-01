@@ -9,6 +9,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
+# Keep the checkout clean for the migration admission tests that run next.
+sys.dont_write_bytecode = True
+
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"openclaw/jobs"))
 import keys_return as kr
