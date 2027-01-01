@@ -231,7 +231,7 @@ export async function POST(request: Request) {
 
   // A reviewed catalogue quote uses only its verified original and A11 pair.
   // Do not permit legacy replace/send or manual decisions to bypass the proof.
-  if(["quoteRefresh","quoteDocRefresh","quoteSend","quoteDecision","quoteVariation","quoteSimple"].includes(String(input.mode))){
+  if(["quoteRefresh","quoteDocRefresh","quoteSend","quoteDecision","quoteVariation"].includes(String(input.mode))){
     const opened=await openBillingQuery();
     if(!opened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,message:"Quotation authority unavailable. Nothing changed."},503);
     if(opened){try{await assertLegacyCatalogueClear(opened.query,jobId);}catch{return jobsJson({ok:false,message:"This job has a reviewed financial document. Use its verified original PDF and formal pair; nothing changed or was sent."},409);}}
@@ -817,6 +817,12 @@ export async function POST(request: Request) {
     if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
       return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "An email quote record is only saved for a TEST job. Nothing was sent." }, 403);
     }
+    // TEST-only admission is evaluated before catalogue authority; this
+    // preserves the existing disabled/real-job contract without permitting
+    // a reviewed job to bypass its frozen financial document.
+    const catalogueOpened=await openBillingQuery();
+    if(!catalogueOpened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,message:"Quotation authority unavailable. Nothing changed."},503);
+    if(catalogueOpened){try{await assertLegacyCatalogueClear(catalogueOpened.query,jobId);}catch{return jobsJson({ok:false,message:"This job has a reviewed financial document. Nothing changed or was sent."},409);}}
     const written = simpleQuoteEmail({
       company: business,
       address,
