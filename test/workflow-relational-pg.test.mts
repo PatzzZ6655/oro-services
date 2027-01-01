@@ -20,7 +20,7 @@ import {openN2AutomationGuard} from "@/lib/platform/cutover/n2-automation";
 import * as workflowRuntime from "@/lib/platform/workflow/runtime";
 import {relationalWorkflowProof} from "./workflow-relational-store";
 test("real relational workflow: existing canonical jobs and visits, scoped non-owner writers, historical hold and authenticated appointment",async t=>{
- const db=await openIsolatedPg({lifecycle:false,migrations:["019_platform_job_times.sql","058_booking_cards.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
+ const db=await openIsolatedPg({lifecycle:false,migrations:["007_platform_schedule_fields.sql","019_platform_job_times.sql","058_booking_cards.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
  const suffix=db.schema.slice(3);assert.match(suffix,/^[a-f0-9]{32}$/);
  const legacy="wf_legacy_"+suffix,writer="wf_writer_"+suffix;
  const roles:string[]=[];
