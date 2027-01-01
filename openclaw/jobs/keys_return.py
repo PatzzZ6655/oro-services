@@ -77,13 +77,12 @@ def _own_keys_jobs() -> tuple[list[dict], set[str], bool]:
 
 
 def keys_jobs() -> list[dict]:
-    try:
-        items, own_ids, authoritative = _own_keys_jobs()
-    except Exception as e:
-        oc.job_log("keys_return", "own-database job list unavailable; this run stops without posting and the previous reminder is kept: " + oc.redact_secrets(str(e))[:200])
-        oc.stop_without_posting()
+    # Only a successful authoritative snapshot can represent zero reminders.
+    # Let main report a failed read as a non-zero exit without posting or updating anything.
+    items, own_ids, authoritative = _own_keys_jobs()
     if authoritative:
         items.sort(key=lambda it: (it["brand"], it["completed"], it["address"]))
+        oc.job_log("keys_return", f"authority=n2-v1 snapshot_ok candidates={len(items)}")
         return items
     for brand, sid in oc.NOTION_JOBS.items():
         cursor = None
