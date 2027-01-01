@@ -907,6 +907,7 @@ function stepFacts(job: JobRecord, extra: {
     scheduled: job.scheduled,
     departedAt: job.departedAt,
     visitDepartedAt: job.visitDepartedAt,
+    openDeparture: job.openDeparture,
     completedAt: job.completedAt,
     completionEmailed: job.completionEmailed,
     smsOpenedAt: job.firstBookingAt,

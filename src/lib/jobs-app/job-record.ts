@@ -77,6 +77,7 @@ export type JobRecord = {
   neighbourThreadId?: string;
   departedAt?: string;
   visitDepartedAt?: string;
+  openDeparture?: boolean;
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;

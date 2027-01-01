@@ -10,6 +10,7 @@ import { recordFirstBookingSent } from "@/lib/platform/jobs/first-booking-record
 import { createJobContact, loadJob, patchJob, updateJobContact, type JobRecord } from "@/lib/jobs-app/job-record";
 import { nativeKeyEmailEnabled, nativeNeighbourEmailEnabled } from "@/lib/platform/job-mail/letters";
 import { runNativeKeyPickup, runNativeNeighbourEmail } from "@/lib/platform/job-mail/send";
+import { hasVerifiedOpenDeparture } from "@/lib/jobs-app/open-departure";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { loadJobFamily } from "@/lib/platform/jobs/job-link";
 import { loadJobStepMarks, recordStepSkip, saveStatusStepMode } from "@/lib/platform/jobs/step-marks";
@@ -89,6 +90,7 @@ export async function POST(request: Request) {
         scheduled,
         visitDepartedAt,
         ...mark,
+        openDeparture: await hasVerifiedOpenDeparture(loaded.job.jobId,business),
         introEmailStatus,
         introBouncedAt: bounce?.bouncedAt ?? "",
         introBounceRecipient: bounce?.recipient ?? "",

@@ -34,6 +34,7 @@ type LoadedJob = ScheduleJob & {
   emailMsgId?: string;
   departedAt?: string;
   visitDepartedAt?: string;
+  openDeparture?: boolean;
   introSkippedAt?: string;
   smsSkippedAt?: string;
   bookSkippedAt?: string;
@@ -151,6 +152,7 @@ export function ScheduleScreen({ jobId = "", business = "", token = "", initialJ
             scheduled: picked.scheduled,
             departedAt: picked.departedAt,
             visitDepartedAt: picked.visitDepartedAt,
+            openDeparture: picked.openDeparture,
             completedAt: picked.completedAt,
             completionEmailed: picked.completionEmailed,
             bookingAllowed: !picked.readOnly,

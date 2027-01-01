@@ -102,12 +102,13 @@ export function NextStepCard({
     <section className={compact ? "flex min-w-0 flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4" : flowCard}>
       <p className={flowLabel}>{schedule ? "Steps" : "Next step"}</p>
       {!schedule && !compact && view.stage ? <p className="text-base font-semibold">{view.stage}</p> : null}
+      {view.notice ? <p role="status" className="text-sm text-neutral-700">{view.notice}</p> : null}
       {showAction && view.action ? (
         <div className="flex flex-col gap-1">
           <JobsLink href={view.action.href}>{view.action.label}</JobsLink>
           <StepHint stepId={view.action.id} />
         </div>
-      ) : !waiting ? <p className="text-base">Nothing further to do here.</p> : null}
+      ) : !waiting && !view.notice ? <p className="text-base">Nothing further to do here.</p> : null}
       {focusItem ? (
         <>
           {focusedControls ? <ul className="flex flex-col gap-2">{focusedControls}</ul> : null}

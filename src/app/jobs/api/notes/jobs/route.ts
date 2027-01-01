@@ -18,8 +18,8 @@ export async function POST(request: Request) {
   const listed = await listNoteJobs();
   if (listed.status !== 200) return jobsJson({ ok: false, error: "upstream", message: listed.message }, listed.status);
   const marks = await loadJobStepMarks(listed.jobs.map((job) => job.jobId));
-  const open = new Set((await loadOpenDepartures()).map((visit) => plainJobId(visit.jobId)));
+  const open = new Set((await loadOpenDepartures()).map((visit) => `${visit.business}:${plainJobId(visit.jobId)}`));
   const source = neonOnlyOn() ? await verifiedNoteContacts(listed.jobs, await openN2AggregateRuntime().catch(() => null)) : listed.jobs;
-  const jobs = source.map((job) => ({ ...job, ...marks.get(job.jobId.replace(/-/g, "")), openDeparture: open.has(plainJobId(job.jobId)) }));
+  const jobs = source.map((job) => ({ ...job, ...marks.get(job.jobId.replace(/-/g, "")), openDeparture: open.has(`${job.business}:${plainJobId(job.jobId)}`) }));
   return jobsJson({ ok: true, today: melbourneYmd(new Date()), jobs });
 }
