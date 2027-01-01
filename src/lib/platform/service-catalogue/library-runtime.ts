@@ -8,8 +8,8 @@ import { melbourneDate } from "@/lib/platform/invoices/editor/draft";
 import { loadLibraryVersions } from "./library-store";
 import type { PriceDocumentIdentity } from "./library-review";
 
-const MIGRATION="077_service_price_library.sql";
-const HASH="874fd6f30ed099232bc402ecb2419f9b90364461b16b54b99c0ba584d8576993";
+export const SERVICE_LIBRARY_MIGRATION="077_service_price_library.sql";
+export const SERVICE_LIBRARY_MIGRATION_SHA256="9b3ed9ca659b236ff1be3f395c89af14353c1f3ecf96d066d2b23836c9c3e5b3";
 
 /** Deliberately isolated-only until production schema and exact rollout are independently approved. */
 export function serviceLibraryCandidateEnabled(env:object=process.env):boolean{
@@ -18,8 +18,8 @@ export function serviceLibraryCandidateEnabled(env:object=process.env):boolean{
 
 export async function serviceLibrarySchemaReady(query:Query):Promise<boolean>{
  try{
-   const found=await query<{checksum:string}>("SELECT checksum FROM platform.schema_migrations WHERE migration_id=$1",[MIGRATION]);
-   if(found.length!==1||found[0]!.checksum!==HASH)return false;
+   const found=await query<{checksum:string}>("SELECT checksum FROM platform.schema_migrations WHERE migration_id=$1",[SERVICE_LIBRARY_MIGRATION]);
+   if(found.length!==1||found[0]!.checksum!==SERVICE_LIBRARY_MIGRATION_SHA256)return false;
    const shape=await query<{name:string;type:string;nullable:string}>("SELECT column_name AS name,data_type AS type,is_nullable AS nullable FROM information_schema.columns WHERE table_schema='platform' AND table_name='service_catalogue'");
    const expected={org_id:"text",service_id:"text",version:"integer",effective_from:"date",service_name:"text",aliases:"ARRAY",catalogue_brand:"text",trade_category:"text",active:"boolean",public_visible:"boolean",rate_spec:"jsonb",source_ref:"text",approved_by:"text",approval_ref:"text",created_at:"timestamp with time zone"};
    if(shape.length!==Object.keys(expected).length||!Object.entries(expected).every(([name,type])=>shape.some(c=>c.name===name&&c.type===type&&c.nullable==="NO")))return false;
@@ -32,6 +32,17 @@ export async function serviceLibrarySchemaReady(query:Query):Promise<boolean>{
    const triggers=await query<{name:string;enabled:string;function_name:string;function_schema:string}>("SELECT t.tgname AS name,t.tgenabled AS enabled,p.proname AS function_name,n.nspname AS function_schema FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace WHERE t.tgrelid='platform.service_catalogue'::regclass AND NOT t.tgisinternal");
    return [["service_library_append","service_library_append_guard"],["service_library_immutable","service_library_immutable"],["service_library_no_truncate","service_library_immutable"]].every(([name,fn])=>triggers.some(t=>t.name===name&&t.function_name===fn&&t.function_schema==="platform"&&["O","A"].includes(t.enabled)));
  }catch{return false;}
+}
+
+export async function serviceLibrarySchemaStatus(query:Query):Promise<"absent"|"ready"|"partial">{
+ try{
+  const rows=await query<{present:boolean;functions_present:boolean;ledger_present:boolean}>(`SELECT to_regclass('platform.service_catalogue') IS NOT NULL AS present,to_regprocedure('platform.service_library_append_guard()') IS NOT NULL OR to_regprocedure('platform.service_library_immutable()') IS NOT NULL AS functions_present,to_regclass('platform.schema_migrations') IS NOT NULL AS ledger_present`);
+  if(rows.length!==1||[rows[0].present,rows[0].functions_present,rows[0].ledger_present].some(x=>typeof x!=="boolean"))return "partial";
+  const ledger=rows[0].ledger_present?await query<{migration_id:string;checksum:string}>("SELECT migration_id,checksum FROM platform.schema_migrations WHERE migration_id=ANY($1::text[])",[["055_service_catalogue.sql",SERVICE_LIBRARY_MIGRATION]]):[];
+  if(!rows[0].present&&!rows[0].functions_present&&!ledger.length)return "absent";
+  if(!rows[0].present||!rows[0].functions_present||ledger.length!==1||ledger[0]!.migration_id!==SERVICE_LIBRARY_MIGRATION||ledger[0]!.checksum!==SERVICE_LIBRARY_MIGRATION_SHA256)return "partial";
+  return await serviceLibrarySchemaReady(query)?"ready":"partial";
+ }catch{return "partial";}
 }
 
 export async function openCandidateLibrary(){
