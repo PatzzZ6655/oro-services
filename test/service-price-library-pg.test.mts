@@ -58,7 +58,7 @@ import { reserveCatalogueDraft,registerVerifiedCatalogueDraft } from "../src/lib
 
 test("PG16 catalogue reservations serialize new drafts and preserve verified snapshot before copy",async()=>{
  const url=new URL(isolatedPgUrl());assert.ok(["127.0.0.1","localhost","[::1]"].includes(url.hostname));assert.equal(url.pathname,"/oro_a2_test");
- const d=await openIsolatedPg({migrations:["063_schema_migration_ledger.sql","051_flourish_quotes.sql","071_a11_link_persistence.sql"]});
+ const d=await openIsolatedPg({migrations:["063_schema_migration_ledger.sql","046_notion_backup_outbox.sql","051_flourish_quotes.sql","071_a11_link_persistence.sql"]});
  try{
   await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.service_library_isolated_approved='1'");await q(migration);});
   await d.query("SELECT platform.register_schema_migration($1,$2,'fixture','isolated test only')",[migrationName,computeMigrationChecksum(migration)]);

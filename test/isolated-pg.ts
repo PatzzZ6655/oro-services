@@ -48,7 +48,6 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
   pool.on("error", () => undefined);
 
   const bootstrap = new Client({ connectionString: dbUrl });
-  await bootstrap.connect();
   const files = [
     "004_platform.sql",
     "006_platform_shadow_fields.sql",
@@ -71,10 +70,26 @@ export async function openIsolatedPg(options: { lifecycle?: boolean; migrations?
       "067_a9b2_gmail_anti_duplication.sql",
     );
   }
-  for (const file of files) {
-    await bootstrap.query(migrationSql(file));
+  try {
+    await bootstrap.connect();
+    for (const file of files) {
+      await bootstrap.query(migrationSql(file));
+    }
+    await bootstrap.end();
+  } catch (error) {
+    // A missing fixture prerequisite must fail the test, not leave a socket
+    // alive and keep the entire Actions test process waiting indefinitely.
+    await bootstrap.end().catch(() => undefined);
+    await pool.end().catch(() => undefined);
+    const cleanup = new Client({ connectionString: isolatedPgUrl() });
+    try {
+      await cleanup.connect();
+      // database is a freshly generated a2_<random hex> fixture, never a shared DB.
+      await cleanup.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    } catch { /* Preserve original migration error. */ }
+    finally { await cleanup.end().catch(() => undefined); }
+    throw error;
   }
-  await bootstrap.end();
 
   const query: Query = attachPgPoolTransaction(async (text, params = []) => {
     try {
