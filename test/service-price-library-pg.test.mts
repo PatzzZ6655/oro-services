@@ -54,11 +54,14 @@ test("PG16 service library: isolated migration, scoped reads, append-only versio
 
 import { reviewLibraryPrice } from "../src/lib/platform/service-catalogue/library-review";
 import { prepareCatalogueDocument,priorCatalogueDocuments } from "../src/lib/platform/service-catalogue/document-preflight";
+import {createHash} from "node:crypto";
+import {readCatalogueReceiptProof,persistCatalogueReceipt} from "../src/lib/platform/invoices/catalogue-delivery-proof";
+import {claimOfficialCatalogueInvoicePdf,registerOfficialCatalogueInvoicePdf} from "../src/lib/platform/invoices/catalogue-pdf-retention";
 import { reserveCatalogueDraft,registerVerifiedCatalogueDraft } from "../src/lib/platform/service-catalogue/document-reservation";
 
 test("PG16 catalogue reservations serialize new drafts and preserve verified snapshot before copy",async()=>{
  const url=new URL(isolatedPgUrl());assert.ok(["127.0.0.1","localhost","[::1]"].includes(url.hostname));assert.equal(url.pathname,"/oro_a2_test");
- const d=await openIsolatedPg({migrations:["063_schema_migration_ledger.sql","046_notion_backup_outbox.sql","051_flourish_quotes.sql","071_a11_link_persistence.sql"]});
+ const d=await openIsolatedPg({migrations:["056_email_outbox_invoice_lifecycle.sql","063_schema_migration_ledger.sql","064_invoice_lifecycle_backfill_audit.sql","066_invoice_lifecycle_atomic_write.sql","046_notion_backup_outbox.sql","051_flourish_quotes.sql","071_a11_link_persistence.sql"]});
  try{
   await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.service_library_isolated_approved='1'");await q(migration);});
   await d.query("SELECT platform.register_schema_migration($1,$2,'fixture','isolated test only')",[migrationName,computeMigrationChecksum(migration)]);
@@ -83,6 +86,40 @@ test("PG16 catalogue reservations serialize new drafts and preserve verified sna
   const [saved]=await d.query<{sections:Record<string,unknown>}>("SELECT sections FROM platform.billing_docs WHERE id=$1::uuid",[reservation.reservationId]);
   assert.equal(saved?.sections.amountInc,"88.00");
   assert.equal(saved?.sections.docId,"fixture-doc-id");
+  const [invoice]=await d.query<Record<string,unknown>>("SELECT notion_id,job_id,business,status,amount_ex_gst::text,document_status,delivery_status,payment_status,reminder_send FROM platform.invoices WHERE invoice_number=$1",[reservation.number]);
+  assert.deepEqual(invoice,{notion_id:reservation.reservationId,job_id:id,business:"emoro",status:"Draft",amount_ex_gst:"80.00",document_status:"draft",delivery_status:"not_sent",payment_status:"unpaid",reminder_send:false});
+  assert.deepEqual(await d.query("SELECT label,external_id FROM platform.documents WHERE parent_kind='invoice' AND parent_id=$1",[reservation.reservationId]),[{label:"general_doc",external_id:"fixture-doc-id"}]);
+  assert.deepEqual(await d.query("SELECT status FROM platform.jobs WHERE notion_id=$1",[id]),[{status:"Quoting"}]);
   await assert.rejects(registerVerifiedCatalogueDraft(d.query,plan,reservation,"fixture-other-doc"));
+  const bytes=new TextEncoder().encode("%PDF-fixture");
+  const proof={docId:"fixture-doc-id",sourceRevision:"fixture-rev",sourceSha256:"a".repeat(64),pdfSha256:createHash("sha256").update(bytes).digest("hex"),reviewHash:plan.reviewHash,bytes};
+  const req={business:"emoro" as const,jobId:id,number:reservation.number,proof};
+  await assert.rejects(claimOfficialCatalogueInvoicePdf(d.query,{...req,business:"emporo"}),/identity/);
+  const claim=await claimOfficialCatalogueInvoicePdf(d.query,req);
+  await assert.rejects(claimOfficialCatalogueInvoicePdf(d.query,req),/already attempted/);
+  const {bytes:unused,...metadata}=proof;
+  const retained={...metadata,pdfId:"fixture-pdf-id",pdfUrl:"https://drive.google.com/file/d/fixture-pdf-id/view",fileName:reservation.number+" fixture.pdf"};
+  await assert.rejects(registerOfficialCatalogueInvoicePdf(d.query,{...req,claimId:claim,proof:{...retained,pdfSha256:"c".repeat(64)}}),/exact draft/);
+  await registerOfficialCatalogueInvoicePdf(d.query,{...req,claimId:claim,proof:retained});
+  assert.deepEqual(await d.query("SELECT label,external_id FROM platform.documents WHERE parent_kind='invoice' AND parent_id=$1 ORDER BY label",[reservation.reservationId]),[{label:"final_pdf",external_id:"fixture-pdf-id"},{label:"general_doc",external_id:"fixture-doc-id"}]);
+  assert.deepEqual(await d.query("SELECT status FROM platform.invoices WHERE notion_id=$1",[reservation.reservationId]),[{status:"Draft"}]);
+  await assert.rejects(registerOfficialCatalogueInvoicePdf(d.query,{...req,claimId:claim,proof:retained}),/identity|pointer changed/);
+  const receiptProof=await readCatalogueReceiptProof(d.query,req);assert.ok(receiptProof);assert.equal(receiptProof.pdfSha256,retained.pdfSha256);
+  const receipt={messageId:"fixture-accepted-id",subject:"Fictional invoice",reportAttachmentReview:{reviewHash:"f".repeat(64),storeKey:"fixture",reportNumber:"fixture-report",taxSha256:retained.pdfSha256,reportSha256:"d".repeat(64),reportFilename:"report.pdf"}};
+  await assert.rejects(persistCatalogueReceipt(d.query,req,receiptProof,{...receipt,messageId:""}),/receipt/);
+  await persistCatalogueReceipt(d.query,req,receiptProof,receipt);
+  assert.deepEqual(await d.query("SELECT status,delivery_status,reminder_send FROM platform.invoices WHERE notion_id=$1",[reservation.reservationId]),[{status:"Sent",delivery_status:"sent",reminder_send:false}]);
+  assert.equal((await d.query("SELECT id FROM platform.billing_events WHERE doc_id=$1::uuid AND action='sent'",[reservation.reservationId])).length,1);
+  await assert.rejects(persistCatalogueReceipt(d.query,req,receiptProof,receipt),/eligible/);
+  const quoteJob="b".repeat(32);
+  await d.query("INSERT INTO platform.jobs(notion_id,business,title,status,contact_state,notion_created_at,address) VALUES($1,'emoro','Fixture quote','Quoting','has_contact','2026-12-01T00:00:00Z','Fictional property 2')",[quoteJob]);
+  const quoteIdentity={...identity,jobId:quoteJob,documentKind:"quote" as const};
+  const quoteReview=reviewLibraryPrice(quoteIdentity,selection,versions);
+  const quote=prepareCatalogueDocument({identity:quoteIdentity,selection,reviewHash:quoteReview.reviewHash,quotePricing:"one"},versions,await priorCatalogueDocuments(d.query,quoteJob));
+  const qr=await reserveCatalogueDraft(d.query,quote,0);
+  await assert.rejects(registerVerifiedCatalogueDraft(d.query,quote,qr,"fixture-quote-doc"),/source quote proof/);
+  await registerVerifiedCatalogueDraft(d.query,quote,qr,"fixture-quote-doc",undefined,{sourceSha256:"a".repeat(64),sourceRevision:"fixture-revision"});
+  assert.deepEqual(await d.query("SELECT notion_id,job_id,quote_number,status,quoted_amount_ex_gst::text FROM platform.quotes WHERE notion_id=$1",[qr.reservationId]),[{notion_id:qr.reservationId,job_id:quoteJob,quote_number:qr.number,status:"Draft",quoted_amount_ex_gst:"80.00"}]);
+  assert.deepEqual(await d.query("SELECT label,external_id FROM platform.documents WHERE parent_kind='quote' AND parent_id=$1",[qr.reservationId]),[{label:"quote_doc",external_id:"fixture-quote-doc"}]);
  }finally{await d.close();}
 });

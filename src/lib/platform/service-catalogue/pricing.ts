@@ -10,6 +10,7 @@ import {
   gstOnCents,
   roundUpToIncrement,
   withGst,
+  splitInclusiveGst,
 } from "@/lib/platform/service-catalogue/money";
 import { defaultServiceCatalogue } from "@/lib/platform/service-catalogue/seed";
 import type {
@@ -101,15 +102,15 @@ function priceTimedGroup(
   const extraMinutes = Math.max(0, billedMinutes - included);
   if (extraMinutes > 0) {
     const extraIncrements = extraMinutes / increment;
-    lines.push(
-      line({
-        kind: "additional_time",
-        tradeCategory: trade,
-        label: `Additional On-Site Time (${extraMinutes} mins @ $${centsToDollarString(additionalRate)} / ${increment} min)`,
-        amountExGstCents: extraIncrements * additionalRate,
-        gstApplicable: primary.gstApplicable,
-      }),
-    );
+    const inclusive=primary.additionalRateIncGstCents;
+    const extraLine = line({
+      kind: "additional_time",
+      tradeCategory: trade,
+      label: `Additional On-Site Time (${extraMinutes} mins @ $${centsToDollarString(inclusive??additionalRate)} / ${increment} min${inclusive!==undefined?" incl. GST":""})`,
+      amountExGstCents: extraIncrements * additionalRate,
+      gstApplicable: primary.gstApplicable,
+    });
+    lines.push(inclusive===undefined?extraLine:{...extraLine,...splitInclusiveGst(extraIncrements*inclusive,primary.gstApplicable)});
   }
 
   if (items.length > 1) {

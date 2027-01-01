@@ -332,3 +332,15 @@ test("explicit quote Update alone commits the exact verified total, retains unre
    assert.equal((await database.query<{amount:string}>("SELECT quoted_amount_ex_gst::text AS amount FROM platform.quotes WHERE notion_id='emporo-quote'"))[0]?.amount,"500.00");
  }finally{await database.close()}
 });
+
+test("A11B detailed online quote view takes scope, exclusions and terms only from verified original source",async()=>{
+ const {buildQuoteSnapshot,parseFrozenQuoteSnapshot,publicQuoteSnapshot}=await import("@/lib/platform/quotes/online/snapshot");
+ const ref=qref();const text=sourceText(ref).replace("PRICING\n","EXCLUSIONS\nNo concealed repairs.\nPRICING\n");const bytes=await pdf(text);
+ const formal=await prepareFormalSource(ref,"synthetic-token",mockFetch({text,bytes}),now);
+ const d=formal.input.formalDetails!;assert.equal(d.issueDate,"2026-12-29");assert.deepEqual(d.sections.find(x=>x.heading==="Scope of works"),{heading:"Scope of works",text:"Synthetic repair scope."});assert.equal(d.sections.find(x=>x.heading==="Exclusions")?.text,"No concealed repairs.");assert.match(d.sections.find(x=>x.heading==="Payment schedule")?.text??"",/275\.00/);
+ const snapshot=buildQuoteSnapshot({business:ref.business,expiresAt:formal.input.expiresAt!,formalPdf:formal.input.formalPdf,formalDetails:d,lineItems:formal.input.lineItems as never});
+ assert.deepEqual(parseFrozenQuoteSnapshot(snapshot),snapshot);assert.deepEqual(publicQuoteSnapshot(snapshot).formalDetails,d);
+ assert.equal(parseFrozenQuoteSnapshot({...snapshot,formalDetails:{...d,sections:[{heading:"Exclusions",text:"Altered."}]}}),null);
+ const legacy=buildQuoteSnapshot({business:ref.business,expiresAt:formal.input.expiresAt!,formalPdf:formal.input.formalPdf,lineItems:formal.input.lineItems as never});
+ assert.equal(Object.hasOwn(legacy,"formalDetails"),false);assert.deepEqual(parseFrozenQuoteSnapshot(legacy),legacy);
+});

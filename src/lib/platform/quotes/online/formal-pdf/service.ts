@@ -15,7 +15,7 @@ export async function publishFormalPair(source:FormalSource,store:OnlineQuoteSto
   if(!source.input.formalPdf||source.input.formalPdf.sha256!==source.pdfSha256||source.input.formalPdf.sourceSha256!==source.sourceSha256||hashBytes(source.bytes)!==source.pdfSha256)return {ok:false,status:400,message:"Formal PDF proof mismatch."};
   return store.transaction(async tx=>{
     if(!tx.insertFormalPdf||!tx.readFormalPdf||!tx.verifyFormalQuoteRef)throw new Error("Formal storage unavailable");
-    if(!await tx.verifyFormalQuoteRef({business:source.input.business,jobId:source.input.jobId??"",quoteId:source.input.quoteId,docId:source.docId,recipientEmail:source.input.recipientEmail,expectedExCents:(source.input.lineItems as {amountExGstCents:number}[])[0]?.amountExGstCents}))return {ok:false,status:409,message:"Formal quote record changed or its amount is out of sync. Refresh the existing formal quote before preparing a link."};
+    if(!await tx.verifyFormalQuoteRef({business:source.input.business,jobId:source.input.jobId??"",quoteId:source.input.quoteId,docId:source.docId,recipientEmail:source.input.recipientEmail,expectedExCents:(source.input.lineItems as {amountExGstCents:number}[])[0]?.amountExGstCents,sourceSha256:source.sourceSha256,sourceRevision:source.revision}))return {ok:false,status:409,message:"Formal quote record changed or its amount is out of sync. Refresh the existing formal quote before preparing a link."};
     const draft=await mintQuoteLink({...source.input,publish:false},{store:tx,now});
     if(!draft.ok)return draft;
     const link=draft.value.link;

@@ -55,7 +55,7 @@ export async function copyGeneralTemplate(input: {
   return { id: saved.id, name: typeof saved.name === "string" ? saved.name : input.name };
 }
 
-async function invoiceDocJson(token: string, docId: string, fetchImpl: typeof fetch): Promise<unknown> {
+export async function invoiceDocJson(token: string, docId: string, fetchImpl: typeof fetch): Promise<unknown> {
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`, {
     headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(20_000),
@@ -64,7 +64,7 @@ async function invoiceDocJson(token: string, docId: string, fetchImpl: typeof fe
   return response.json();
 }
 
-async function invoiceDocBatch(token: string, docId: string, requests: readonly unknown[], fetchImpl: typeof fetch, revisionId?: string): Promise<void> {
+export async function invoiceDocBatch(token: string, docId: string, requests: readonly unknown[], fetchImpl: typeof fetch, revisionId?: string): Promise<void> {
   if (requests.length === 0) return;
   const response = await fetchImpl(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
     method: "POST",

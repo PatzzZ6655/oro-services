@@ -1,3 +1,4 @@
+import { splitInclusiveGst } from "./money";
 import type { Query } from "@/lib/jobs/queries";
 import { catalogueAsOf, type Rate, type ServiceVersion } from "./library";
 import type { Business } from "@/lib/jobs-app/types";
@@ -41,6 +42,11 @@ export function validatedRate(value:unknown,row:Pick<ServiceVersion,"orgId"|"ser
    const includedMinutes=integer(s.includedMinutes,1,1440),incrementMinutes=integer(s.incrementMinutes,1,1440);
    if(includedMinutes%incrementMinutes!==0)throw new Error("Included minutes must align with the billing increment.");
    const service:ServiceCatalogueItem={orgId:row.orgId,serviceId:row.serviceId,business:row.catalogueBrand,tradeCategory:row.trade,billingUnit:"hour",sameVisitEligible:true,active:true,priceListWording:text(s.priceListWording,4000),quotationWording:text(s.quotationWording,4000),taxInvoiceWording:text(s.taxInvoiceWording,4000),standardRateExGstCents:integer(s.standardRateExGstCents,1),includedMinutes,incrementMinutes,additionalRateExGstCents:integer(s.additionalRateExGstCents,1),gstApplicable:bool(s.gstApplicable),indicativeRangeMinExGstCents:null,indicativeRangeMaxExGstCents:null,sortOrder:integer(s.sortOrder,0,1000000)};
+   if(s.additionalRateIncGstCents!==undefined){
+     const inc=integer(s.additionalRateIncGstCents,1);
+     if(!service.gstApplicable||splitInclusiveGst(inc).amountExGstCents!==service.additionalRateExGstCents)throw new Error("Inclusive rate does not match the exact net component.");
+     service.additionalRateIncGstCents=inc;
+   }
    return {kind:"timed",service};
  }
  throw new Error("Unsupported rate type.");

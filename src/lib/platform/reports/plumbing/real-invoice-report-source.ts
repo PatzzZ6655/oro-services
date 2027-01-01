@@ -1,3 +1,5 @@
+import {readCatalogueReceiptProof,verifyCatalogueReceiptBytes} from "@/lib/platform/invoices/catalogue-delivery-proof";
+import {invoiceDocJson} from "@/lib/platform/drive/invoice-template";
 import type { Query } from "@/lib/jobs/queries";
 import type { Business } from "@/lib/jobs-app/types";
 import { loadJob } from "@/lib/jobs-app/job-record";
@@ -89,9 +91,15 @@ export async function readGeneralInvoiceForReport(input: {
   });
   if (!loaded.ok) return loaded;
   try {
+    const catalogue=await readCatalogueReceiptProof(input.query,{business:input.business,jobId:input.jobId,number:input.invoiceNumber});
+    if(catalogue){
+      const token=await driveFullAccessToken(fetchImpl);
+      if(!token||catalogue.invoiceId!==loaded.source.invoiceId||catalogue.amountEx!==verifiedAmount||catalogue.pdfSha256!==loaded.source.taxSha256)return {ok:false,reason:"catalogue_pdf_proof_mismatch"};
+      await verifyCatalogueReceiptBytes(input.query,{business:input.business,jobId:input.jobId,number:input.invoiceNumber},catalogue,loaded.source.taxPdf,await invoiceDocJson(token,catalogue.docId,fetchImpl));
+    }
     const text = await extractA9PdfText(loaded.source.taxPdf);
     const invoice = parseA9StructuredInvoiceContent(text, "general");
-    const money = deriveMoney(verifiedAmount);
+    const money = catalogue?{ex:catalogue.amountEx,gst:catalogue.gst,inc:catalogue.amountInc}:deriveMoney(verifiedAmount);
     if (!money || invoice.business !== loaded.source.business || invoice.invoiceNumber !== loaded.source.printedInvoiceNumber ||
       invoice.amountExGstCents !== dollarsToCents(money.ex) ||
       invoice.gstCents !== dollarsToCents(money.gst) ||

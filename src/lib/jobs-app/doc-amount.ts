@@ -1,3 +1,4 @@
+import { splitInclusiveGst,centsToDollarString,dollarsToCents } from "@/lib/platform/service-catalogue/money";
 export type DocumentAmount = {
   amountInc: string;
   amountEx: string;
@@ -9,7 +10,7 @@ export type DocumentAmount = {
 export type DocumentAmountKind = "quote" | "invoice";
 
 /** Bump when quote or invoice amount parsing changes so a stale cache row is read again. */
-export const documentAmountParser = "fence-total-1";
+export const documentAmountParser = "fence-client-due-2";
 
 export function documentAmountCacheSource(kind: "doc" | "pdf" | "none"): string {
   return `${kind}|${documentAmountParser}`;
@@ -53,7 +54,48 @@ function moneyLabel(value: string): string {
 
 /** A fence quotation, not a tax invoice. File names match an ordinary Emoro quote. */
 export function isFenceQuoteText(text: string): boolean {
-  return /quotation/i.test(text) && /boundary fence/i.test(text);
+  return /quotation/i.test(text) && /boundary fence/i.test(text)&&/(?:cost sharing|total fence cost|property [ab] share|50\/50 staged payment)/i.test(text);
+}
+
+/** Fence quotes display the full project, but a Fence invoice may only read
+ * its explicit Property A payable amount. Never fall back to the project total.
+ * A conflicting due/share is a staged or unusual situation requiring review. */
+export function isSharedFenceInvoiceText(text:string):boolean {
+ return /tax invoice/i.test(text)&&/boundary fence/i.test(text)&&/(?:cost sharing|total fence cost|property a share|property a\s*[—–-].*?\(\d+%\)|amount due from our client)/i.test(text);
+}
+export function fenceClientInvoiceAmounts(text:string):{inc:string;ex:string;gst:string;source:string}|null {
+ if(!isSharedFenceInvoiceText(text))return null;
+ const lines=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const labeled=(label:RegExp)=>{
+  const indexes=lines.flatMap((line,i)=>label.test(line)?[i]:[]);
+  if(indexes.length>1)return {present:true,amount:"",source:""};
+  if(!indexes.length)return {present:false,amount:"",source:""};
+  const i=indexes[0]!;const match=lines[i]!.match(/\$\s*([0-9,]+(?:\.\d{1,2})?)(?:\s|$)/)||lines[i+1]?.match(/^\$\s*([0-9,]+(?:\.\d{1,2})?)\s*$/);
+  try{const value=match?dollarsToCents(match[1]!):null;return {present:true,amount:value!==null&&value>=0?centsToDollarString(value):"",source:lines[i]!};}catch{return {present:true,amount:"",source:""};}
+ };
+ const due=labeled(/^amount due from our client\s*\(prop\. a\)/i),share=labeled(/^property a(?: share|\s*[—–-].*?\(\d+%\))/i);
+ if(due.present&&!due.amount||share.present&&!share.amount||due.present&&share.present&&due.amount!==share.amount)return null;
+ const chosen=due.present?due:share;if(!chosen.amount)return null;
+ const value=splitInclusiveGst(dollarsToCents(chosen.amount));return {inc:chosen.amount,ex:centsToDollarString(value.amountExGstCents),gst:centsToDollarString(value.gstCents),source:chosen.source};
+}
+
+/** Source-based shared fence quote reader. Exact gross project total and both
+ * agreed shares must reconcile. If stated ex-GST includes a discount, only
+ * accept it when source arithmetic reconstructs the same inclusive total.
+ * Never treat an inconclusive project/discount as a confirmed price. */
+export function sharedFenceQuoteAmounts(text:string):{inc:string;ex:string;source:string}|null {
+ if(!isFenceQuoteText(text))return null;
+ const lines=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ function row(label:RegExp){const hits=lines.flatMap((line,i)=>label.test(line)?[i]:[]);if(hits.length!==1)return null;const i=hits[0]!;const nums=figures(lines[i]!);return {line:lines[i]!,values:nums.length?nums:figures(lines[i+1]??"")};}
+ const inc=row(/^(?:total fence cost|estimated total)\s*\(incl\.?\s*gst\)/i),ex=row(/^(?:total fence cost|estimated total)\s*\(excl\.?\s*gst\)/i),a=row(/^property a share/i),b=row(/^property b share/i);
+ if(!inc||inc.values.length!==1||!a||a.values.length!==1||!b||b.values.length!==1||!ex)return null;
+ const gross=dollarsToCents(inc.values[0]!);if(gross!==dollarsToCents(a.values[0]!)+dollarsToCents(b.values[0]!))return null;
+ let statedEx:number;
+ if(ex.values.length===1)statedEx=dollarsToCents(ex.values[0]!);
+ else if(ex.values.length===2&&/-\s*\$.*discount/i.test(ex.line))statedEx=dollarsToCents(ex.values[0]!)-dollarsToCents(ex.values[1]!);
+ else return null;
+ const split=splitInclusiveGst(gross);if(statedEx!==split.amountExGstCents)return null;
+ return {inc:centsToDollarString(gross),ex:centsToDollarString(statedEx),source:inc.line};
 }
 
 /** Reads the amount this document itself asks to be paid. Project totals and other stages stay unused. */
@@ -62,6 +104,9 @@ export function amountFromDocumentText(text: string, kind: DocumentAmountKind = 
   const fenceQuote = kind === "quote" && isFenceQuoteText(text);
   const empty = { amountInc: "", amountEx: "", note: "", source: "", fenceQuote };
   if (lines.length === 0 || (placeholder(text) && !/\$\s*\d/.test(text))) return empty;
+  if(kind==="invoice"&&isSharedFenceInvoiceText(text)){const verified=fenceClientInvoiceAmounts(text);return verified?{...empty,amountInc:verified.inc,amountEx:verified.ex,source:verified.source}:{...empty,note:"Fence client payable amount requires review"};}
+
+  if(kind==="quote"&&fenceQuote){const verified=sharedFenceQuoteAmounts(text);return verified?{...empty,amountInc:verified.inc,amountEx:verified.ex,source:verified.source}:{...empty,note:"Fence quotation totals or cost shares require review"};}
 
   const optionAmounts = lines.flatMap((line) => {
     if (!/estimated total/i.test(line) || !/incl?\.?\s*gst/i.test(line)) return [];

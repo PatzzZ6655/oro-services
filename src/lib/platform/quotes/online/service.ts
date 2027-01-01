@@ -56,6 +56,7 @@ export type MintQuoteLinkInput = {
   expiresAt?: string;
   publish?: boolean;
   formalPdf?: QuoteSnapshot["formalPdf"];
+  formalDetails?: QuoteSnapshot["formalDetails"];
 };
 
 export type QuoteServiceOptions = {
@@ -151,6 +152,7 @@ export async function mintQuoteLink(
     termsSummary: input.termsSummary,
     expiresAt,
     formalPdf: input.formalPdf,
+    formalDetails: input.formalDetails,
   });
   const token = mintQuoteToken();
   const createdAt = now.toISOString();

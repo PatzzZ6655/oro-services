@@ -1,3 +1,4 @@
+import { fenceClientInvoiceAmounts,isSharedFenceInvoiceText } from "@/lib/jobs-app/doc-amount";
 import type { Query } from "@/lib/jobs/queries";
 import { isDepartStyleTestJob } from "@/lib/jobs-app/leave-test";
 import { invoiceLive } from "@/lib/platform/test-job";
@@ -122,6 +123,7 @@ export function invoiceFiguresFromText(text: string): InvoiceDocFigures {
   const number = joined.match(invoiceNumberPattern)?.[0] ?? "";
   const dueIndex = lines.findIndex((line) => /\bdue\b/i.test(line));
   const dueDate = dueIndex < 0 ? "" : invoiceDueDate(lines[dueIndex] ?? "") || invoiceDueDate(lines[dueIndex + 1] ?? "");
+  if(isSharedFenceInvoiceText(joined)){const verified=fenceClientInvoiceAmounts(joined);return {invoiceNumber:number,dueDate,amountEx:verified?.ex??"",gst:verified?.gst??"",amountInc:verified?.inc??""};}
   return {
     invoiceNumber: number,
     amountEx: moneyAfter(lines, /excl|ex gst|subtotal/i),

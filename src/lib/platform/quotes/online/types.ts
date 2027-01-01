@@ -43,6 +43,7 @@ export type QuoteSnapshot = {
   expiresAt: string;
   snapshotHash: string;
   formalPdf?: {sha256:string;sourceSha256:string};
+  formalDetails?: {issueDate:string;sections:readonly {heading:string;text:string}[]};
 };
 
 export type QuoteLinkRow = {

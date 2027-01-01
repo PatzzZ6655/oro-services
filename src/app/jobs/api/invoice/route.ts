@@ -1,3 +1,9 @@
+import {catalogueDeliveryEnabled,readCatalogueReceiptProof,persistCatalogueReceipt,type CatalogueReceiptProof} from "@/lib/platform/invoices/catalogue-delivery-proof";
+import { refreshCatalogueInvoicePdf } from "@/lib/platform/invoices/catalogue-pdf-refresh";
+import { readStoredCatalogueDraft,catalogueInvoiceFigures } from "@/lib/platform/service-catalogue/stored-document";
+import { invoiceDocJson } from "@/lib/platform/drive/invoice-template";
+import { createReviewedCatalogueInvoice } from "@/lib/platform/service-catalogue/catalogue-invoice-create";
+import { catalogueDocumentsLiveOn,assertLegacyCatalogueClear,reserveLegacyWithCatalogueGuard } from "@/lib/platform/service-catalogue/live-admission";
 import { testBranchId } from "@/lib/platform/automations/types";
 import { reportAgencyCompanyName } from "@/lib/platform/reports/plumbing/format";
 import { fieldDraftSchemaStatus } from "@/lib/platform/reports/plumbing/field-draft-schema";
@@ -200,6 +206,15 @@ export async function POST(request: Request) {
         if (rows.filter(row=>row.number===guardedNumber).length>1)
           return jobsJson({ok:false,mode,message:"This invoice number has more than one historical record. Review is required; nothing was changed or sent."},409);
       } catch { return jobsJson({ok:false,mode,message:"Invoice identity could not be verified. Nothing was changed or sent."},503); }
+    }
+    // Catalogue drafts are not admitted for manual status, payment or external
+    // send actions before the reviewed native delivery path is verified.
+    if(guardedNumber&&["invoicePaid","invoiceUndoPaid","invoiceReminderSend","invoiceMarkOutside","invoiceStatus"].includes(String(mode))){
+      const opened=await openBillingQuery();
+      if(!opened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,mode,message:"Document authority unavailable. Nothing changed."},503);
+      if(opened){try{
+        if(await readStoredCatalogueDraft(opened.query,{business,jobId,number:guardedNumber,kind:"invoice"}))return jobsJson({ok:false,mode,message:"Catalogue invoice status changes require verified official delivery. Nothing changed."},409);
+      }catch{return jobsJson({ok:false,mode,message:"Catalogue invoice identity could not be verified. Nothing changed."},409);}}
     }
     const allowed = invoiceUpdateAllowed({ ...job, invoiceNumber: typeof input.number === "string" ? input.number : "" });
     if (mode === "invoiceTemplates") {
@@ -423,6 +438,18 @@ export async function POST(request: Request) {
       }
     }
     if (mode === "invoiceSend" || mode === "invoiceReportPreview" || mode === "invoiceReportContext") {
+      let catalogueReceipt:CatalogueReceiptProof|null=null;
+      const catalogueNumber=typeof input.number==="string"?input.number.trim():"";
+      if(catalogueNumber){
+        const opened=await openBillingQuery();
+        if(!opened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,mode,message:"Document authority unavailable. Nothing was sent."},503);
+        if(opened){try{
+          if(await readStoredCatalogueDraft(opened.query,{business,jobId,number:catalogueNumber,kind:"invoice"})){
+            catalogueReceipt=await readCatalogueReceiptProof(opened.query,{business,jobId,number:catalogueNumber});
+            if(!catalogueReceipt||mode==="invoiceSend"&&(!catalogueDeliveryEnabled()||!Object.hasOwn(input,"reportDelivery")))return jobsJson({ok:false,mode,message:"Catalogue sending requires the verified official invoice and report pair, plus enabled delivery. Nothing was sent."},409);
+          }
+        }catch{return jobsJson({ok:false,mode,message:"The catalogue document identity could not be verified. Nothing was sent."},409);}}
+      }
       const reportRequested = mode === "invoiceReportPreview" || mode === "invoiceReportContext" || Object.hasOwn(input, "reportDelivery");
       const testJob = isDepartStyleTestJob(job);
       if (!invoiceModuleOpen(testJob)) return jobsJson({ ok: false, mode: "invoiceSend", sent: false, message: "Real-job invoice email is off. Nothing was sent." }, 403);
@@ -454,7 +481,7 @@ export async function POST(request: Request) {
       let reportReviewHash = "";
       let reportBinding:{version:string;invoiceId:string;pdfId:string}|null=null;
       if (reportRequested) {
-        const reportLiveEnabled=process.env.PLATFORM_REPORT_COMPANION_ENABLED==="1";
+        const reportLiveEnabled=process.env.PLATFORM_REPORT_COMPANION_ENABLED==="1"&&(!catalogueReceipt||catalogueDeliveryEnabled());
         if(mode==="invoiceSend"&&!reportLiveEnabled)return jobsJson({ok:false,mode,sent:false,message:"Report companion sending is not enabled. The tax invoice and report were not sent."},403);
         // First production-candidate scope: General invoices only, real source
         // identity + verified amount, existing exact PDF, explicit report review.
@@ -464,7 +491,7 @@ export async function POST(request: Request) {
           return jobsJson({ok:false,mode,sent:false,message:"Report delivery requires a verified General invoice and explicit review. Nothing was sent."},409);
         }
         const source = await readGeneralInvoiceForReport({query:opened.query,business,jobId,invoiceNumber:number});
-        if (!source.ok || source.source.invoiceId !== existing.id || source.source.recipient.trim().toLowerCase() !== pmEmail.trim().toLowerCase()) {
+        if (!source.ok || source.source.invoiceId !== existing.id || source.source.recipient.trim().toLowerCase() !== pmEmail.trim().toLowerCase() || catalogueReceipt&&(catalogueReceipt.invoiceId!==source.source.invoiceId||catalogueReceipt.pdfSha256!==source.source.taxSha256||catalogueReceipt.pdfId!==paymentPreview?.pdfId)) {
           return jobsJson({ok:false,mode,sent:false,message:"The invoice PDF or recipient could not be verified. Nothing was sent."},409);
         }
         if(mode==="invoiceReportContext"){
@@ -592,6 +619,13 @@ export async function POST(request: Request) {
           await failLegacySmtpFamilySend({query:opened.query,business,row:familyBarrier.row}).catch(()=>undefined);
           return jobsJson({ok:false,mode,sent:false,message:"The invoice changed during confirmation. Review both attachments again. Nothing was sent."},409);
         }
+        if(catalogueReceipt){
+          const latest=await readCatalogueReceiptProof(opened.query,{business,jobId,number}).catch(()=>null);
+          if(!latest||JSON.stringify(latest)!==JSON.stringify(catalogueReceipt)){
+            await failLegacySmtpFamilySend({query:opened.query,business,row:familyBarrier.row}).catch(()=>undefined);
+            return jobsJson({ok:false,mode,sent:false,message:"Reviewed catalogue PDF changed. Nothing was sent."},409);
+          }
+        }
         const stored = await runQueryTransaction(opened.query,async tx=> {
           const result = await storeReviewedReportPair({store:createPostgresDurableAttachmentStore(tx),orgId:reportOrgId,business,pair:reportPair!});
           if (!result.ok) throw Error("report_attachment_store_failed");
@@ -650,7 +684,9 @@ export async function POST(request: Request) {
           query: opened.query,
           business,
           row: familyBarrier.row,
-          persistInvoiceSent: () => markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject, reportAttachmentReview }),
+          persistInvoiceSent: () => catalogueReceipt&&reportAttachmentReview
+            ? persistCatalogueReceipt(opened.query,{business,jobId,number},catalogueReceipt,{messageId:invoiceMessageId,subject:mail.subject,reportAttachmentReview})
+            : markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject, reportAttachmentReview }),
         });
         if (!persisted.ok) {
           return jobsJson({
@@ -662,6 +698,9 @@ export async function POST(request: Request) {
         }
       } else {
         await markInvoiceSent({ query: opened.query, id: existing.id, number, messageId: invoiceMessageId, subject: mail.subject, reportAttachmentReview }).catch(() => undefined);
+      }
+      if(catalogueReceipt){
+        return jobsJson({ok:true,mode:"invoiceSend",sent:true,message:"The reviewed invoice and report were accepted by the mail provider and recorded against the original invoice. No duplicate invoice was created.",to:result.to,subject:mail.subject});
       }
       const payment = paymentPreview;
       const listed = await listJobInvoices(opened.query, jobId).catch(() => []);
@@ -757,6 +796,21 @@ export async function POST(request: Request) {
         return jobsJson({ ok: false, mode: "invoiceRefresh", message: "A real invoice number was left unchanged. The PDF was not replaced." }, 403);
       }
       figures.invoiceNumber = number;
+      const catalogueOpened=await openBillingQuery();
+      if(!catalogueOpened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,mode,message:"Document authority unavailable. The PDF was not changed."},503);
+      if(catalogueOpened){
+        try{
+          const catalogue=await readStoredCatalogueDraft(catalogueOpened.query,{business,jobId,number,docId,kind:"invoice"});
+          if(catalogue){
+            if(!token)return jobsJson({ok:false,mode,message:"The reviewed invoice could not be read. Its PDF was not changed."},503);
+            const verified= catalogueInvoiceFigures(catalogue,await invoiceDocJson(token,docId,fetch));
+            Object.assign(figures,verified);
+            if(!catalogueDocumentsLiveOn())return jobsJson({ok:false,mode,message:"Catalogue PDF retention is disabled. The PDF was not changed."},409);
+            try { return jobsJson(await refreshCatalogueInvoicePdf({business,jobId,number,docId,fetchImpl:fetch})); }
+            catch { return jobsJson({ok:false,mode,message:"The official PDF could not be verified. Review the draft and any existing retention attempt before retrying. No email was sent."},409); }
+          }
+        }catch{return jobsJson({ok:false,mode,message:"The catalogue price or document identity changed. The PDF was not changed."},409);}
+      }
       let pdfId = "";
       let pdfUrl = "";
       let pdfNote = "The PDF was not replaced. Drive is not connected.";
@@ -971,7 +1025,16 @@ export async function POST(request: Request) {
     }
   }
   if (mode === "invoiceCreate") {
-    if(input.cataloguePricing!==undefined)return jobsJson({ok:false,message:"Reviewed service-library prices cannot yet be issued through this route. No number was reserved or document copied."},409);
+    if(input.cataloguePricing!==undefined){
+      if(!catalogueDocumentsLiveOn())return jobsJson({ok:false,message:"Reviewed service-library document creation is disabled. Nothing was reserved or copied."},409);
+      const result=await createReviewedCatalogueInvoice({business,jobId,invoiceType:type,pricing:input.cataloguePricing,narrative:{primaryObjective:typeof input.primaryObjective==="string"?input.primaryObjective:"",tasks:tasks(input.tasks),recommendation:typeof input.recommendation==="string"?input.recommendation:"",notesText:typeof input.notesText==="string"?input.notesText:"",modules:invoiceModules(input)},fetchImpl:fetch});
+      return jobsJson(result.body,result.status);
+    }
+    if(catalogueDocumentsLiveOn()){
+      const opened=await openBillingQuery();
+      if(!opened)return jobsJson({ok:false,message:"Financial draft authority unavailable. Nothing was copied."},503);
+      try{await assertLegacyCatalogueClear(opened.query,jobId);}catch{return jobsJson({ok:false,message:"Existing catalogue draft requires review. Nothing was copied."},409);}
+    }
     const shadowJob = { title: typeof input.title === "string" ? input.title : "", address: typeof input.address === "string" ? input.address : "", phone: typeof input.phone === "string" ? input.phone : "" };
     const creatingTest = isDepartStyleTestJob({ title: shadowJob.title, address: shadowJob.address, phones: phonesOf(input) });
     if (!creatingTest && a10Enabled()) {
@@ -1011,7 +1074,7 @@ export async function POST(request: Request) {
           return jobsJson({ ok: false, message: "That invoice number was already sent. Nothing was copied." }, 409);
         }
         if (wanted && opened && (!owner || openOwner)) {
-          liveNumber = owner ? wanted : await keepRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, number: wanted }) ?? "";
+          liveNumber = owner ? wanted : await reserveLegacyWithCatalogueGuard(opened.query,jobId,q=>keepRealInvoiceNumber({ query:q, business, jobId, invoiceType: type, number: wanted })).catch(()=>null) ?? "";
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         } else {
           let names: string[];
@@ -1021,7 +1084,7 @@ export async function POST(request: Request) {
             return jobsJson({ ok: false, message: invoiceScanFailure }, 503);
           }
           const sequenceNext = opened ? await readSequenceNext(opened.query, business) : 0;
-          liveNumber = opened ? await claimRealInvoiceNumber({ query: opened.query, business, jobId, invoiceType: type, externalHighest: highestInvoiceSequence(business, names, sequenceNext) }) ?? "" : "";
+          liveNumber = opened ? await reserveLegacyWithCatalogueGuard(opened.query,jobId,q=>claimRealInvoiceNumber({query:q,business,jobId,invoiceType:type,externalHighest:highestInvoiceSequence(business,names,sequenceNext)})).catch(()=>null) ?? "" : "";
           if (!liveNumber) return jobsJson({ ok: false, message: "The invoice number could not be reserved. Nothing was copied." }, 503);
         }
       }

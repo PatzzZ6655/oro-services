@@ -7,7 +7,7 @@ import type {Business} from "@/lib/jobs-app/types";
 import type {MintQuoteLinkInput} from "@/lib/platform/quotes/online/service";
 
 export type FormalSource={docId:string;revision:string;sourceSha256:string;pdfSha256:string;bytes:Buffer;input:MintQuoteLinkInput};
-export type FormalQuoteRef={business:Business;jobId:string;quoteId:string;docId:string;recipientEmail:string;expectedExCents?:number};
+export type FormalQuoteRef={business:Business;jobId:string;quoteId:string;docId:string;recipientEmail:string;expectedExCents?:number;sourceSha256?:string;sourceRevision?:string};
 export const hashBytes=(bytes:Uint8Array|string)=>createHash("sha256").update(bytes).digest("hex");
 /** Google Docs exports Font private-use glyphs for these four verified punctuation
  * marks in both original brand templates. Map exactly those; all other glyphs and
@@ -54,7 +54,17 @@ export function formalSnapshotInput(ref:FormalQuoteRef,text:string,now=new Date(
   if(![ex,inc].every(Number.isSafeInteger)||ex<=0||inc!==ex+gstOnCents(ex))return fail();
   const scope=oneMatch(t,/^SERVICE OVERVIEW\s*\n([\s\S]+?)(?=^SCOPE OF WORKS\s*$)/gmi);
   if(!scope||scope.length>4000||address.length>300||customer.length>200)return fail();
-  return {business:ref.business,quoteId:ref.quoteId,quoteNumber:ref.quoteId,jobId:ref.jobId,recipientEmail:ref.recipientEmail,customerName:customer,address,scopeItems:[scope],
+  const headings=/(^)(SERVICE OVERVIEW|SCOPE OF WORKS|INCLUSIONS|EXCLUSIONS|PRICING|PAYMENT SCHEDULE|QUALITY ASSURANCE|NOTES)\s*$/gmi;
+  const matches=[...t.matchAll(headings)];
+  const labels:Record<string,string>={"SCOPE OF WORKS":"Scope of works",INCLUSIONS:"Inclusions",EXCLUSIONS:"Exclusions","PAYMENT SCHEDULE":"Payment schedule","QUALITY ASSURANCE":"Quality assurance",NOTES:"Notes"};
+  const seen=new Set<string>();const sections:{heading:string;text:string}[]=[];
+  for(let i=0;i<matches.length;i++){
+    const m=matches[i]!,heading=labels[m[2]!.toUpperCase()];if(!heading)continue;
+    if(seen.has(heading))return fail();seen.add(heading);
+    const body=t.slice(m.index!+m[0].length,matches[i+1]?.index??t.length).trim();
+    if(body.length>12000)return fail();if(body)sections.push({heading,text:body});
+  }
+  return {business:ref.business,quoteId:ref.quoteId,quoteNumber:ref.quoteId,jobId:ref.jobId,recipientEmail:ref.recipientEmail,customerName:customer,address,scopeItems:[scope],formalDetails:{issueDate:issue,sections},
     lineItems:[{label:"Formal quotation total (see PDF for full scope and conditions)",amountExGstCents:ex,gstCents:inc-ex,amountIncGstCents:inc}],
     termsSummary:"The attached formal quotation PDF contains the complete scope, pricing basis, payment schedule, exclusions and terms. Review the PDF before accepting; the online summary does not replace it.",expiresAt};
 }
