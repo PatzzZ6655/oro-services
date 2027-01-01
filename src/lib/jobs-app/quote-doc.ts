@@ -803,18 +803,26 @@ export async function findJobQuotes(business: Business, jobPageId: string, fetch
   if(scoped)return (await readN2QuoteList(scoped)).map(row=>({...row,quotedEx:row.amountEx}));
   const { neonOwnsJobId } = await import("@/lib/platform/cutover/owned-check");
   if (await neonOwnsJobId(jobPageId)) {
+    const strict=neonOnlyOn();
     const { openBillingQuery } = await import("@/lib/platform/billing/quote-store");
     const opened = await openBillingQuery().catch(() => null);
-    if (!opened) return [];
+    if (!opened) {if(strict)throw Error("Owned quote database unavailable");return [];}
+    if(strict){
+      const {testBranchId}=await import("@/lib/platform/automations/types");
+      if(opened.branch!==testBranchId)throw Error("Owned quote database identity unavailable");
+      const {resolveN1Owner}=await import("@/lib/platform/cutover/n1-ownership");
+      const owner=await resolveN1Owner({jobId:jobPageId,business,query:opened.query,mode:"read"});
+      if(owner.source!=="neon"||owner.id.replace(/-/g,"")!==jobPageId.replace(/-/g,""))throw Error("Owned quote job identity unavailable");
+    }
     const rows = await opened.query<{ notion_id: string; quote_number: string; status: string | null; issue_date: string | null; quoted_amount_ex_gst: string | number | null }>(
       `SELECT notion_id, quote_number, status, issue_date, quoted_amount_ex_gst
        FROM platform.quotes
        WHERE business = $1 AND replace(coalesce(job_id, ''), '-', '') = replace($2, '-', '')`,
       [business, jobPageId],
-    ).catch(() => []);
+    ).catch(error => {if(strict)throw error;return [];});
     const files = await opened.query<{ parent_id: string; label: string; external_id: string | null; url: string | null }>(
       `SELECT parent_id, label, external_id, url FROM platform.documents WHERE parent_kind = 'quote'`,
-    ).catch(() => []);
+    ).catch(error => {if(strict)throw error;return [];});
     const listed = rows.map((row) => {
       const mine = files.filter((file) => file.parent_id.replace(/-/g, "") === row.notion_id.replace(/-/g, ""));
       const doc = mine.find((file) => file.label === "quote_doc");

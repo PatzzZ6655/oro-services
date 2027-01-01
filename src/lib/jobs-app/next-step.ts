@@ -14,8 +14,8 @@ import { contactBookingAction, contactReviewLabel } from "@/lib/jobs-app/contact
  */
 export const stuckContactWaitMs = 24 * 60 * 60 * 1000;
 
-export type QuoteProgress = "" | "none" | "draft" | "sent" | "accepted" | "variation";
-export type InvoiceProgress = "" | "none" | "draft" | "sent" | "paid";
+import type { QuoteProgress, InvoiceProgress } from "@/lib/jobs-app/financial-progress";
+export type { QuoteProgress, InvoiceProgress } from "@/lib/jobs-app/financial-progress";
 
 export type JobStepFacts = {
   status?: string;
@@ -248,7 +248,7 @@ function invoiceDone(facts: JobStepFacts): boolean {
 
 function quoteRecorded(facts: JobStepFacts): boolean {
   const state = facts.quoteState ?? "";
-  return state === "draft" || state === "sent" || state === "accepted" || state === "variation";
+  return state === "draft" || state === "sent" || state === "accepted" || state === "variation" || state === "review";
 }
 
 function quoteWasSkipped(facts: JobStepFacts): boolean {
@@ -402,6 +402,11 @@ function contactingReviewStage(facts: JobStepFacts): boolean {
   return !facts.vacant && facts.statusStepMode !== "redo" &&
     /^Contacting Tenant (?:[123]\b|\(Waiting\))|^Time Confirming$/i.test(text(facts.status));
 }
+function quoteReviewStage(facts:JobStepFacts):boolean{
+  const status=text(facts.status);
+  return !facts.openDeparture&&(/^Variation [12]$|^Awaiting Approval$/i.test(status)||
+    facts.quoteState==="review"&&mapStatus(status)?.main==="quoting");
+}
 function waitingWorkStage(facts: JobStepFacts): boolean {
   return /^In Progress \(Waiting\)$/i.test(text(facts.status)) && !facts.openDeparture;
 }
@@ -416,14 +421,27 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
   const pastContact = pastInitialContact(facts);
   const open = pastContact ? allOpen.filter(step => step.id !== "intro" && step.id !== "sms") : allOpen;
   const contactReview = contactingReviewStage(facts) && !facts.openDeparture;
+  const financialStage=mapStatus(text(facts.status))?.main;
+  const quoteHeld=quoteReviewStage(facts);
+  const financialReview=!facts.openDeparture&&["finished","invoicing"].includes(financialStage??"");
+  const invoiceHeld=financialReview;
+  // Missing historical contact/visit records must not turn a completed field
+  // job into a new visit. An actual outstanding departure still takes priority.
+  const financialAction=financialReview&&facts.invoiceState==="none"&&facts.invoiceReady&&links.invoice?
+    {id:"invoice" as const,label:"Create Tax Invoice",href:links.invoice}:null;
   const waiting = waitingWorkStage(facts);
-  const pending = waiting ? undefined : contactReview ? open.find(step => step.id === "book") :
-    (facts.openDeparture && (pastContact || mapStatus(text(facts.status))?.main === "in_progress") ? open.find(step => step.id === "leave") : undefined) ??
+  const pending = waiting || quoteHeld || invoiceHeld ? undefined : contactReview ? open.find(step => step.id === "book") :
+    (facts.openDeparture && (pastContact || ["in_progress","finished","invoicing"].includes(financialStage??"")) ? open.find(step => step.id === "leave") : undefined) ??
     open.find((step) => step.href && step.button) ?? open[0];
   const unverifiedBooking = pastContact && pending?.id === "book" && !booked(facts);
-  const notice = waiting ? "Review work progress before booking or departing." :
+  const notice = quoteHeld ? "Review the quotation or variation in Documents before proceeding." : invoiceHeld ?
+    facts.invoiceState==="partial"||facts.invoiceState==="review"?"Review the invoice stages and payment evidence in Documents. A stage receipt does not complete the project." :
+    financialAction?"Field work is marked finished; prepare the invoice without repeating the site visit.":
+    facts.invoiceState==="sent"?"Review the issued invoice and outstanding payment in Documents.":
+    facts.invoiceState==="paid"?"Review the payment and job status in Documents.":
+    "Review billing documents before proceeding." : waiting ? "Review work progress before booking or departing." :
     contactReview ? "Review contact attempts and confirm the next booking step. Missing history is not a reason to resend an intro." : undefined;
-  const action: JobNextAction | null = waiting ? null : contactReview && links.book ?
+  const action: JobNextAction | null = invoiceHeld ? financialAction : waiting || quoteHeld ? null : contactReview && links.book ?
     { id: "book", label: "Review contact & booking", href: links.book } :
     pending && pending.href && pending.button ? { id: pending.id, label: unverifiedBooking ? "Review booking" : pending.button, href: pending.href } : null;
   return {
@@ -439,7 +457,7 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
         state: step.skipped ? "skipped" as const : step.id === "intro" && introBounced(facts) ? "bounced" as const : step.done ? "done" as const : step.id === pending?.id ? "next" as const : "later" as const,
         when: step.done && !step.skipped ? step.when : "",
         href: step.href,
-        skippable: !waiting && !step.done && (step.id === "book" || !pastContact && (step.id === "intro" || step.id === "sms")),
+        skippable: !waiting && !quoteHeld && !invoiceHeld && !step.done && (step.id === "book" || !pastContact && (step.id === "intro" || step.id === "sms")),
         skipped: step.skipped === true,
         kept: facts.statusStepMode === "kept" && step.done,
         redo,
@@ -530,7 +548,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       });
       continue;
     }
-    if (visitStartPast(job, now) && !todoClosed(job.status) && !waitingWorkStage(job) && !contactingReviewStage(job)) {
+    if (visitStartPast(job, now) && !todoClosed(job.status) && !waitingWorkStage(job) && !contactingReviewStage(job) && !quoteReviewStage(job)) {
       rows.push({
         jobId: job.jobId,
         business: job.business,
@@ -554,7 +572,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       business: job.business,
       address: job.address || job.title || "Job",
       tenant: jobContactLine(job),
-      label: job.contactReview && contactBookingAction(view.action?.id) ? contactReviewLabel : view.action?.label || (waitingWorkStage(job) ? "Review work progress" : text(job.status)) || "Open job",
+      label: job.contactReview && contactBookingAction(view.action?.id) ? contactReviewLabel : view.action?.label || (quoteReviewStage(job)?"Review quotation or variation":waitingWorkStage(job) ? "Review work progress" : text(job.status)) || "Open job",
       href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
       createdAt: text(job.createdAt),
       stage: view.stage,

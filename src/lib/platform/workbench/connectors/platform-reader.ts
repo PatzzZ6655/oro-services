@@ -1,3 +1,5 @@
+import {invoiceProgress,quoteProgress,type InvoiceRow,type QuoteRow} from "@/lib/jobs-app/financial-progress";
+import {notionInvoiceDeskState} from "@/lib/platform/invoices/sent-status";
 import { neon } from "@neondatabase/serverless";
 import type { Business } from "@/lib/jobs-app/types";
 import { databaseConnectionString } from "@/lib/jobs/connection";
@@ -89,8 +91,8 @@ type JobRow = {
   tenant_phone: string | null;
   tenant_email: string | null;
   contact_state: string | null;
-  latest_quote_status?:string|null;
-  latest_invoice_status?:string|null;
+  quote_rows?:QuoteRow[]|null;
+  invoice_rows?:(InvoiceRow&{paidDate?:string|null})[]|null;
 };
 
 function toJob(row: JobRow): JobCoreRecord | null {
@@ -117,8 +119,8 @@ function toJob(row: JobRow): JobCoreRecord | null {
     bookingConfirmed: Boolean(row.google_calendar_event_id?.trim() && row.scheduled_at?.trim()),
     calendarEventId: row.google_calendar_event_id ?? undefined,
     manualStatusConfirmed: true,
-    ...(row.latest_quote_status?{quoteState:/accepted|approved/i.test(row.latest_quote_status)&&!/pending|awaiting/i.test(row.latest_quote_status)?"accepted":/draft/i.test(row.latest_quote_status)?"draft":/variation/i.test(row.latest_quote_status)?"variation":/pending|sent|issued/i.test(row.latest_quote_status)?"sent":""}:{}),
-    ...(row.latest_invoice_status?{invoiceState:/paid/i.test(row.latest_invoice_status)&&!/unpaid/i.test(row.latest_invoice_status)?"paid":/draft/i.test(row.latest_invoice_status)?"draft":/sent|issued|pending|unpaid/i.test(row.latest_invoice_status)?"sent":""}:{}),
+    ...(Array.isArray(row.quote_rows)?{quoteState:quoteProgress(status,row.quote_rows)}:{}),
+    ...(Array.isArray(row.invoice_rows)?{invoiceState:invoiceProgress(row.invoice_rows.map(invoice=>({...invoice,...notionInvoiceDeskState(invoice.status??"",invoice.paidDate??"")})))}:{}),
   };
 }
 
@@ -256,8 +258,8 @@ export async function readPlatformWorkbench(input: {
               j.work_order_number, j.email_thread_id, j.scheduled_at, j.google_calendar_event_id,
               j.intro_email_status, j.notion_created_at, j.edited_at, j.contact_state,
               t.name AS tenant_name, t.phone AS tenant_phone, t.email AS tenant_email,
-              ${input.strict?`(SELECT q.status FROM platform.quotes q WHERE q.business=j.business AND q.job_id=j.notion_id AND coalesce(q.quote_number,'') !~ '^TEST_Q_S[0-9]+$' ORDER BY q.copied_at DESC NULLS LAST,q.notion_id LIMIT 1) AS latest_quote_status,
-              (SELECT i.status FROM platform.invoices i WHERE i.business=j.business AND i.job_id=j.notion_id AND ${SQL_INVOICE_PRODUCTION_VISIBLE_I} ORDER BY i.copied_at DESC NULLS LAST,i.notion_id LIMIT 1) AS latest_invoice_status`:"NULL::text AS latest_quote_status, NULL::text AS latest_invoice_status"}
+              ${input.strict?`(SELECT coalesce(jsonb_agg(jsonb_build_object('quoteId',q.quote_number,'status',q.status)),'[]'::jsonb) FROM platform.quotes q WHERE q.business=j.business AND replace(q.job_id,'-','')=replace(j.notion_id,'-','') AND coalesce(q.quote_number,'') !~ '^TEST_Q_S[0-9]+$') AS quote_rows,
+              (SELECT coalesce(jsonb_agg(jsonb_build_object('invoiceNumber',i.invoice_number,'invoiceType',i.invoice_type,'status',i.status,'paidDate',i.paid_date)),'[]'::jsonb) FROM platform.invoices i WHERE i.business=j.business AND replace(i.job_id,'-','')=replace(j.notion_id,'-','') AND ${SQL_INVOICE_PRODUCTION_VISIBLE_I}) AS invoice_rows`:"NULL::jsonb AS quote_rows, NULL::jsonb AS invoice_rows"}
        FROM platform.jobs j
        LEFT JOIN LATERAL (
          SELECT name, phone, email FROM platform.job_tenants WHERE job_id = j.notion_id AND business=j.business ORDER BY name NULLS LAST,phone NULLS LAST LIMIT 1

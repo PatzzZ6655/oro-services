@@ -68,7 +68,7 @@ export async function saveFlourishQuote(query: Query, row: {
   return saved[0]?.id ?? null;
 }
 
-export async function listFlourishQuotes(query: Query, jobId: string): Promise<FlourishQuoteRow[]> {
+export async function listFlourishQuotes(query: Query, jobId: string, business?: "emoro"|"emporo", strict=false): Promise<FlourishQuoteRow[]> {
   const rows = await query<{
     id: string;
     quote_number: string;
@@ -80,10 +80,10 @@ export async function listFlourishQuotes(query: Query, jobId: string): Promise<F
   }>(
     `SELECT id, quote_number, job_id, status, doc_id, doc_url, issue_date
      FROM platform.flourish_quotes
-     WHERE replace(job_id, '-', '') = replace($1, '-', '')
+     WHERE replace(job_id, '-', '') = replace($1, '-', '')${business?' AND business = $2':''}
      ORDER BY created_at`,
-    [jobId],
-  ).catch(() => []);
+    business?[jobId,business]:[jobId],
+  ).catch(error => {if(strict)throw error;return [];});
   return rows.map((row) => ({
     id: row.id,
     quoteNumber: row.quote_number,

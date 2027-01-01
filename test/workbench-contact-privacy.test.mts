@@ -72,3 +72,23 @@ test("real isolated PostgreSQL projection excludes inactive jobs and applies nor
     assert.equal(result.jobs.find(job=>job.jobId===second)?.tenantEmail,"fixture@example.test");
   } finally { await db.close(); }
 });
+
+test("real isolated workbench financial aggregation keeps a stage receipt separate from the unpaid final and excludes another brand",async()=>{
+ const {openIsolatedPg}=await import("./isolated-pg");
+ const db=await openIsolatedPg({migrations:["007_platform_schedule_fields.sql","013_platform_job_edits.sql","017_platform_job_status.sql","022_job_contact_party.sql","043_tenant_mute_and_bounce.sql"]});
+ try{
+  await db.query("ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false");
+  await db.query("ALTER TABLE platform.invoices ADD COLUMN IF NOT EXISTS inactive boolean NOT NULL DEFAULT false");
+  await db.query("INSERT INTO platform.jobs(notion_id,business,title,address,status,contact_state,edited_at) VALUES($1,'emoro','Fixture repair','99 Fictional Rd','Invoicing (final)','has_contact',now())",[id]);
+  for(const row of [
+   ["fixture-deposit","emoro","FIXTURE_D","deposit","Paid (Deposit)","2026-12-01"],
+   ["fixture-final","emoro","FIXTURE_F","final","Sent (Final Tax Invoice)",null],
+   ["fixture-foreign","emporo","FIXTURE_X","general","Draft",null],
+  ]) await db.query("INSERT INTO platform.invoices(notion_id,business,invoice_number,job_id,invoice_type,status,paid_date) VALUES($1,$2,$3,$7,$4,$5,$6)",[...row,id]);
+  await db.query("INSERT INTO platform.quotes(notion_id,business,quote_number,job_id,status) VALUES('fixture-quote','emoro','FIXTURE_Q',$1,'Quote Approved_Webhook'),('fixture-quote-foreign','emporo','FIXTURE_XQ',$1,'Draft')",[id]);
+  const result=await readPlatformWorkbench({query:db.query,strict:true});
+  assert.equal(result.mode,"live",result.error);
+  assert.equal(result.jobs.find(j=>j.jobId===id)?.invoiceState,"sent");
+  assert.equal(result.jobs.find(j=>j.jobId===id)?.quoteState,"accepted");
+ }finally{await db.close();}
+});

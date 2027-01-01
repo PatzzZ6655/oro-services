@@ -43,6 +43,7 @@ import { PhoneValue } from "@/components/jobs/phone-value";
 import { MutedValue, TenantMuteControls } from "@/components/jobs/tenant-mute";
 import { wrongEmailLabel, wrongPhoneLabel } from "@/lib/intro-chip";
 import { jobNextView, jobStepLinks, type InvoiceProgress, type QuoteProgress } from "@/lib/jobs-app/next-step";
+import {invoiceProgress,quoteProgress} from "@/lib/jobs-app/financial-progress";
 import { quoteWorkspaceHref } from "@/lib/jobs-app/quote-draft-text";
 import { withoutScreenshotNote } from "@/lib/jobs-app/tenant-text";
 import { actionHint, deskBusyLabel, deskConfirmAsk, deskConfirmNo, deskConfirmYes } from "@/lib/job-action-hints";
@@ -71,6 +72,9 @@ type ListedInvoice = {
   paidAt?: string;
   invoiceType?: string;
   reminderSentAt?: string;
+  status?: string;
+  documentStatus?: string;
+  paymentStatus?: string;
 };
 
 type ListedQuote = {
@@ -80,6 +84,7 @@ type ListedQuote = {
   docId: string;
   docUrl: string;
   status: string;
+  decisionStatus?: string;
   source?: string;
   description?: string;
   amountEx?: string;
@@ -142,7 +147,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const jobRef = useRef(job);
   jobRef.current = job;
 
+  const financialRequest = useRef(0);
   const refreshInvoices = useCallback((loaded: JobRecord) => {
+    const request = ++financialRequest.current;
+    setInvoicesLoaded(false);
+    setQuotesLoaded(false);
     const test = isDepartStyleTestJob({ title: loaded.title, address: loaded.address, phones: loaded.contacts.map((contact) => contact.phone) });
     const invoicesRequest = postJobs<{ invoices?: ListedInvoice[]; live?: boolean; reviewRequired?:boolean }>("/jobs/api/invoice", {
       mode: "invoiceList",
@@ -151,9 +160,6 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       title: loaded.title,
       address: loaded.address,
       phones: loaded.contacts.map((contact) => contact.phone),
-    }).then((listed) => {
-      setInvoiceLive(listed.live === true);
-      return listed;
     }).catch(() => null);
     const quotesRequest = postJobs<{ quotes?: ListedQuote[]; driveConnected?: boolean; decision?: boolean; variation?: boolean; reviewRequired?:boolean }>("/jobs/api/quote", {
       mode: "quoteList",
@@ -164,6 +170,8 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       phones: loaded.contacts.map((contact) => contact.phone),
     }).then((listed) => listed).catch(() => null);
     void Promise.all([invoicesRequest, quotesRequest]).then(([invoiceList, quoteList]) => {
+      if(request!==financialRequest.current)return;
+      setInvoiceLive(invoiceList?.live===true);
       setFinancialReview(invoiceList?.reviewRequired===true||quoteList?.reviewRequired===true);
       setFinancialError(!invoiceList||!quoteList?"The financial records could not be verified. No data was changed.":Boolean(quoteList.reviewRequired)!==Boolean(invoiceList.reviewRequired)?"Financial ownership changed during loading. Please reload before acting.":"");
       setInvoices(invoiceList?.invoices??[]);
@@ -322,7 +330,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
     );
   }
 
-  if (invoiceOpen && (testInvoice || invoiceLive) && !financialReview && !financialError) {
+  if (invoiceOpen && (testInvoice || invoiceLive) && invoicesLoaded && quotesLoaded && !financialReview && !financialError) {
     return (
       <InvoiceWizard
         key={invoiceKey}
@@ -349,12 +357,15 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
   const scope = withoutScreenshotNote(job.description);
   const tenantContacts = job.contacts.filter((contact) => contact.role === "tenant");
   const smsHref = tenantSmsHref(job, business, vacantAccess);
+  const financialVerified=invoicesLoaded&&quotesLoaded&&!financialReview&&!financialError;
+  const currentQuoteProgress:QuoteProgress=financialVerified?quoteProgress(job.status,quotes):"review";
+  const currentInvoiceProgress:InvoiceProgress=financialVerified?invoiceProgress(invoices):"review";
   const nextView = jobNextView(stepFacts(job, {
     bookingAllowed,
     quoteFirst,
-    quoteState: quoteProgress(job.status, quotes, quoteVariation),
-    invoiceState: invoiceProgress(invoices),
-    invoiceReady: (testInvoice || invoiceLive)&&!financialReview&&!financialError,
+    quoteState: currentQuoteProgress,
+    invoiceState: currentInvoiceProgress,
+    invoiceReady: (testInvoice || invoiceLive)&&financialVerified,
     smsHref,
     vacant: vacantAccess,
     neighbour: family?.neighbour === true,
@@ -480,11 +491,11 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
           <summary className="min-h-11 cursor-pointer font-semibold leading-[2.75rem]">Change status</summary>
           {guide?.nextStatus ? (
             <div className="mb-3 flex flex-col gap-2 border-b border-neutral-200 pb-3">
-              <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} preset={guide.nextStatus} onSaved={() => void load()} tone="desk" />
+              <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={currentQuoteProgress} preset={guide.nextStatus} onSaved={() => void load()} tone="desk" />
               <ActionHint id="confirmChase" />
             </div>
           ) : null}
-          <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={quoteProgress(job.status, quotes, quoteVariation)} onSaved={() => void load()} tone="desk" />
+          <StatusCatchUp business={business} jobId={id} from={job.status} quoteState={currentQuoteProgress} onSaved={() => void load()} tone="desk" />
         </details>
         <section className="flex flex-col gap-2 rounded-xl border border-neutral-200 p-3">
           <label className="flex min-h-11 items-center gap-3 text-base">
@@ -609,7 +620,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             )) : null}
           </section>
         ) : null}
-        {!financialReview&&!financialError?<QuoteEntry
+        {financialVerified?<QuoteEntry
           prominent={quotingStatus(job.status)}
           href={quoteWorkspaceHref({business,jobId:id,title:job.title,address:job.address,customer:job.customer,description:job.description})}
           busy={Boolean(busy)}
@@ -621,7 +632,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
             <h2 className="text-lg font-semibold">Invoices</h2>
             {listPlaceholder(invoicesLoaded, invoices.length) === "loading" ? <p className="text-sm">Loading invoices</p> : null}
             {listPlaceholder(invoicesLoaded, invoices.length) === "empty" ? <p className="text-sm">No invoice yet.</p> : null}
-            <JobsButton type="button" onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
+            <JobsButton type="button" disabled={!financialVerified} onClick={() => { setInvoiceKey((current) => current + 1); setInvoiceOpen(true); }}>Tax Invoice</JobsButton>
             <ActionHint id="openInvoice" />
             {invoices.map((invoice) => (
               <div key={invoice.id} className="flex flex-col gap-2 rounded-2xl border border-black p-3">
@@ -869,22 +880,6 @@ function tenantSmsHref(job: JobRecord, business: Business, vacant = job.vacant):
     tenants: people,
     description: job.description,
   });
-}
-
-function quoteProgress(status: string, quotes: ListedQuote[], variation: boolean): QuoteProgress {
-  if (quotes.some((quote) => quote.status === "accepted")) return "accepted";
-  if (variation || quotes.some((quote) => quote.status === "variation")) return "variation";
-  if (quotes.some((quote) => quote.status === "sent")) return "sent";
-  if (quotes.length > 0) return "draft";
-  if (/quot|variation/i.test(status)) return "none";
-  return "";
-}
-
-function invoiceProgress(invoices: ListedInvoice[]): InvoiceProgress {
-  if (invoices.some((invoice) => invoice.paidAt)) return "paid";
-  if (invoices.some((invoice) => invoice.sent)) return "sent";
-  if (invoices.length > 0) return "draft";
-  return "none";
 }
 
 function stepFacts(job: JobRecord, extra: {

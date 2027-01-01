@@ -173,15 +173,15 @@ export type SimpleQuoteRow = {
 export type QuoteShadowLink = { number: string; status: string; pdfUrl: string };
 
 /** Status and PDF link for every saved quote on the job. The job page and billing shadow both use this status. */
-export async function listQuoteShadowLinks(query: Query, jobId: string): Promise<QuoteShadowLink[]> {
+export async function listQuoteShadowLinks(query: Query, jobId: string, business?: BillingBusiness): Promise<QuoteShadowLink[]> {
   const rows = await query<{ number: string | null; note: string | null; sections: unknown; status: string; accepted: boolean | string | null; sent: boolean | string | null }>(
     `SELECT d.number, d.note, d.sections, d.status,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
      FROM platform.billing_docs d
-     WHERE d.job_id = $1 AND d.kind = 'quote'
+     WHERE replace(d.job_id,'-','')=replace($1,'-','') AND d.kind = 'quote'${business ? ' AND d.business = $2' : ''}
      ORDER BY d.created_at DESC`,
-    [jobId],
+    business?[jobId,business]:[jobId],
   );
   return rows.flatMap((row) => {
     const sections = row.sections && typeof row.sections === "object" ? row.sections as { pdfUrl?: unknown } : {};
@@ -330,15 +330,15 @@ export async function fileQuoteFromDoc(input: {
 }
 
 /** Email quotes saved on this job. Formal Notion quotes are not included. */
-export async function listSimpleQuotes(query: Query, jobId: string): Promise<SimpleQuoteRow[]> {
+export async function listSimpleQuotes(query: Query, jobId: string, business?: BillingBusiness): Promise<SimpleQuoteRow[]> {
   const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; created_at: string | Date; status: string; accepted: boolean | string | null; sent: boolean | string | null }>(
     `SELECT d.id::text AS id, d.number, d.note, d.sections, d.created_at, d.status,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'accepted') AS accepted,
       EXISTS (SELECT 1 FROM platform.billing_events e WHERE e.doc_id = d.id AND e.action = 'sent') AS sent
      FROM platform.billing_docs d
-     WHERE d.job_id = $1 AND d.kind = 'quote'
+     WHERE replace(d.job_id,'-','')=replace($1,'-','') AND d.kind = 'quote'${business ? ' AND d.business = $2' : ''}
      ORDER BY d.created_at DESC`,
-    [jobId],
+    business?[jobId,business]:[jobId],
   );
   return rows.flatMap((row) => {
     const sections = row.sections && typeof row.sections === "object" ? row.sections as { source?: unknown; description?: unknown; amountEx?: unknown; amountInc?: unknown; emailText?: unknown; pdfUrl?: unknown } : {};

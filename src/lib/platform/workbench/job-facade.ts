@@ -68,6 +68,8 @@ export function workbenchNextStepLabel(job: JobCoreRecord): string {
   if (!status || !main) return "Confirm job status";
   if (main === "invoicing") {
     if (/_received$/i.test(status)) return "Review next project stage";
+    if(job.invoiceState==="partial")return "Review stage payments";
+    if(job.invoiceState==="review")return "Verify invoice and payment status";
     if (job.invoiceState === "paid") return "Review payment and job status";
     if (job.invoiceState === "sent" || /^overdue/i.test(status)) return "Review outstanding payment";
     if (job.invoiceState === "draft") return "Review invoice draft";
@@ -75,6 +77,7 @@ export function workbenchNextStepLabel(job: JobCoreRecord): string {
   }
   if (main === "finished") return "Review completion and invoice";
   if (main === "closed" || main === "complete") return "Review job status";
+  if(/^Variation\s+[12]$/i.test(status)||job.quoteState==="review"&&main==="quoting")return "Review quotation or variation";
   if (/^awaiting approval$/i.test(status) || job.quoteState === "sent" && main === "quoting") return "Review quotation approval";
   if (/^quote \(approved\)$/i.test(status)) return "Review booking and access";
   if (/^(?:scheduled|.*\(scheduled\))$/i.test(status)) return "Review scheduled visit";
@@ -89,8 +92,8 @@ export function workbenchNextStepLabel(job: JobCoreRecord): string {
       emailThreadId: job.emailThreadId,
       hasTenantEmail: Boolean(job.tenantEmail?.trim()),
       scheduled: job.scheduled,
-      quoteState: job.quoteState === "draft" || job.quoteState === "sent" || job.quoteState === "accepted" || job.quoteState === "variation" || job.quoteState === "none" ? job.quoteState : "",
-      invoiceState: job.invoiceState === "draft" || job.invoiceState === "sent" || job.invoiceState === "paid" || job.invoiceState === "none" ? job.invoiceState : "",
+      quoteState: job.quoteState === "draft" || job.quoteState === "sent" || job.quoteState === "accepted" || job.quoteState === "variation" || job.quoteState === "none" || job.quoteState === "review" ? job.quoteState : "",
+      invoiceState: job.invoiceState === "draft" || job.invoiceState === "sent" || job.invoiceState === "paid" || job.invoiceState === "none" || job.invoiceState === "partial" || job.invoiceState === "review" ? job.invoiceState : "",
       vacant: job.vacant,
       hasTenantPhone: Boolean(job.tenantPhone.trim()) && !hidePlaceholderTenant(job.tenantName, job.tenantPhone),
       tenant: job.tenantName,

@@ -241,9 +241,10 @@ test("a skipped departure uses the depart status, and leave then finishes the jo
   assert.equal(handSet.includes("Leave"), true);
   assert.equal(handSet.some((line) => line.startsWith("✓ Depart") || line.startsWith("✓ Leave")), false);
   const recordedLeave = view({ status: "Mark as Job Finish", scheduled: "2026-12-10T06:00:00.000Z", introStatus: "sent", smsOpened: true, completedAt: "2026-12-10T08:00:00.000Z" });
-  assert.equal(recordedLeave.items.find((item) => item.id === "depart")?.state, "next");
+  assert.equal(recordedLeave.items.find((item) => item.id === "depart")?.state, "later");
+  assert.equal(recordedLeave.action, null);
   assert.equal(recordedLeave.items.find((item) => item.id === "leave")?.state, "done");
-  const recordedDepart = view({ status: "Mark as Job Finish", scheduled: "2026-12-10T06:00:00.000Z", introStatus: "sent", smsOpened: true, visitDepartedAt: "2026-12-10T07:00:00.000Z" });
+  const recordedDepart = view({ status: "Mark as Job Finish", openDeparture: true, scheduled: "2026-12-10T06:00:00.000Z", introStatus: "sent", smsOpened: true, visitDepartedAt: "2026-12-10T07:00:00.000Z" });
   assert.equal(recordedDepart.items.find((item) => item.id === "depart")?.state, "done");
   assert.equal(recordedDepart.items.find((item) => item.id === "leave")?.state, "next");
   const unbooked = deskStepLines({ status: "In Progress", departSkippedAt: "2026-12-14T01:00:00.000Z", visitDepartedAt: "2026-12-14T01:00:00.000Z", introStatus: "sent", smsOpened: true });
