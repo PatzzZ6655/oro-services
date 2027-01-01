@@ -6,13 +6,6 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 const grantId = "default";
 
-export const contactsGrantTableSql = `CREATE TABLE IF NOT EXISTS contacts_google_grant (
-  id text PRIMARY KEY,
-  email text NOT NULL,
-  refresh_token text NOT NULL,
-  connected_at timestamptz NOT NULL DEFAULT now()
-)`;
-
 function base64UrlToBytes(value: string): Uint8Array | null {
   if (value.length === 0 || value.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);

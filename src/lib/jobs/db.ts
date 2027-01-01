@@ -1,9 +1,8 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import pg from "pg";
-import { databaseConnectionString } from "@/lib/jobs/connection";
+import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
+import { databaseConnectionString, publicRuntimeDatabaseUrl } from "@/lib/jobs/connection";
 import {
   getJob,
   insertJob,
@@ -12,22 +11,27 @@ import {
   listJobReports,
   searchJobs,
   setJobStatus,
-  sqlStatements,
   type JobRow,
   type Query,
   type ReportRow,
 } from "@/lib/jobs/queries";
 
 let pool: pg.Pool | null = null;
-let ready: Promise<void> | null = null;
+const ensureSchema = publicRuntimeCheck("jobs");
 
 export function databaseConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL?.trim());
+  return Boolean(publicRuntimeDatabaseUrl("staff"));
+}
+
+function requireScopedUrl(): string {
+  const url = publicRuntimeDatabaseUrl("staff");
+  if (!url) throw new Error("Public database connection is unavailable.");
+  return url;
 }
 
 function getPool(): pg.Pool {
   if (!pool) {
-    pool = new pg.Pool({ connectionString: databaseConnectionString(process.env.DATABASE_URL ?? ""), max: 1 });
+    pool = new pg.Pool({ connectionString: databaseConnectionString(requireScopedUrl()), max: 1 });
   }
   return pool;
 }
@@ -37,17 +41,9 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
   return result.rows as T[];
 };
 
-function migrate(): Promise<void> {
-  ready ??= (async () => {
-    const sql = readFileSync(join(process.cwd(), "db/migrations/001_jobs.sql"), "utf8");
-    for (const statement of sqlStatements(sql)) await getPool().query(statement);
-  })();
-  return ready;
-}
-
 async function withDb<T>(run: () => Promise<T>): Promise<T> {
   if (!databaseConfigured()) throw new Error("Jobs database not connected");
-  await migrate();
+  await ensureSchema(query);
   return run();
 }
 

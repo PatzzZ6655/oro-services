@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { publicDbSelection } from "@/lib/jobs/connection";
 
 type Target = "working" | "legacy" | "unknown" | "missing" | "invalid";
 type Pins = Readonly<{ working: string; legacy: string }>;
@@ -48,11 +49,15 @@ export function classifyDatabaseTarget(raw: string | undefined, expected: Pins =
 }
 
 export function runtimeDatabaseTargetEvidence(env: Readonly<Record<string,string|undefined>> = process.env) {
+  const selected = publicDbSelection(env);
   return {
     ok: true as const,
     configuredTargetsOnly: true as const,
     connected: false as const,
-    staff: classifyDatabaseTarget(env.DATABASE_URL),
+    publicMode: selected.mode,
+    staff: classifyDatabaseTarget(selected.urls.staff),
+    contacts: classifyDatabaseTarget(selected.urls.contacts),
+    enquiry: classifyDatabaseTarget(selected.urls.enquiry),
     platform: classifyDatabaseTarget(env.PLATFORM_DATABASE_URL),
   };
 }
