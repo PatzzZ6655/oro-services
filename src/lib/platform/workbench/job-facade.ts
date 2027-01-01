@@ -133,8 +133,8 @@ export function toTrackerJobCard(
     bookingBadgeLabel: bookingBadge === "unverified" ? "Booking Unverified" : bookingBadge === "verified" ? "Booking verified" : "",
     lastUpdatedAt: updatedAt,
     lastUpdatedLabel: updatedAt ? formatMelbourneStamp(updatedAt) : "",
-    invoiceHref: "/jobs/invoices/editor",
-    reportHref: "/jobs/reports/plumbing",
+    invoiceHref: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${job.business}&from=workbench&invoice=1`,
+    reportHref: `/jobs/reports/plumbing?business=${job.business}&jobId=${encodeURIComponent(job.jobId)}`,
     jobHref: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
     workOrderNumber:job.workOrderNumber,scheduledAt:job.scheduled,
   };

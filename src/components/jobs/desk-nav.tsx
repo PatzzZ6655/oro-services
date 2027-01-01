@@ -10,14 +10,13 @@ const links = [
   { href: "/jobs/quotes", label: "Quotes", id: "quotes", group: "documents", icon: FileText },
   { href: "/jobs/invoices", label: "Tax invoices", id: "invoices", group: "documents", icon: FileText },
   { href: "/jobs/workbench", label: "Workbench tracker", id: "workbench", group: "more", icon: LayoutList },
-  { href: "/jobs/invoices/editor", label: "Invoice editor", id: "editor", group: "more", icon: FileText },
   { href: "/jobs/reports/plumbing", label: "Service reports", id: "reports", group: "more", icon: FileText },
   { href: "/jobs/sweep", label: "Sweep", id: "sweep", group: "more", icon: ClipboardCheck },
   { href: "/jobs/library", label: "Notes library", id: "library", group: "more", icon: FileText },
   { href: "/internal?legacy=1", label: "Legacy staff tools", id: "legacy-staff", group: "more", icon: MoreHorizontal },
 ] as const;
 
-type DeskLocation = (typeof links)[number]["id"];
+type DeskLocation = (typeof links)[number]["id"] | "editor";
 type DeskLink = (typeof links)[number];
 
 /** Retains the inline navigation for specialised full-screen workflows until they migrate. */

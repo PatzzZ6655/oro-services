@@ -35,7 +35,7 @@ test("workspace nav uses one shared frame only on the attached browse screens an
     assert.doesNotMatch(s,/<DeskNav current=/,name);
   }
   const chrome=source("src/components/jobs/desk-nav.tsx");
-  for(const href of ["/jobs","/jobs/list","/jobs/workbench?tab=review","/jobs/workbench","/jobs/calendar","/jobs/quotes","/jobs/invoices","/jobs/invoices/editor","/jobs/reports/plumbing","/jobs/sweep","/jobs/library"])assert.ok(chrome.includes(`href: "${href}"`),href);
+  for(const href of ["/jobs","/jobs/list","/jobs/workbench?tab=review","/jobs/workbench","/jobs/calendar","/jobs/quotes","/jobs/invoices","/jobs/reports/plumbing","/jobs/sweep","/jobs/library"])assert.ok(chrome.includes(`href: "${href}"`),href);
   assert.match(chrome,/aria-current=\{on \? "page" : undefined\}/);
   assert.match(chrome,/prefetch=\{false\}/);
   const css=source("src/app/globals.css");

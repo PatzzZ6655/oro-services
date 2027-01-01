@@ -115,7 +115,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
         <header className="border-b border-black px-4 py-3">
 
           <h1 className="text-xl font-semibold">{title}</h1>
-          {kind === "invoice" ? <a href="/jobs/invoices/editor" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Open invoice editor</a> : null}
+          {kind === "invoice" ? <a href={business === "all" ? "/jobs/list" : `/jobs/list?business=${business}`} className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Create from work order</a> : null}
         </header>
         <div className="flex gap-2 overflow-x-auto border-b border-black px-4 py-3" role="group" aria-label="Filters">
           {(["emoro", "emporo", "all"] as const).map((company) => (
@@ -160,7 +160,7 @@ export function DocList({ kind }: { kind: DocListKind }) {
           <div>
 
             <h1 className="mt-1 text-2xl font-semibold">{title}</h1>
-            {kind === "invoice" ? <a href="/jobs/invoices/editor" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Open invoice editor</a> : null}
+            {kind === "invoice" ? <a href={business === "all" ? "/jobs/list" : `/jobs/list?business=${business}`} className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline">Create from work order</a> : null}
           </div>
           <div className="flex gap-2" role="group" aria-label="Business">
             {(["emoro", "emporo", "all"] as const).map((company) => (
