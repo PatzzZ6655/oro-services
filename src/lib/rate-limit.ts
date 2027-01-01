@@ -1,4 +1,6 @@
 import pg from "pg";
+import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
+import type { Query } from "@/lib/jobs/queries";
 import { databaseConnectionString } from "@/lib/jobs/connection";
 
 const windowMs = 10 * 60 * 1000;
@@ -6,15 +8,7 @@ const maxHits = 5;
 
 const hits = new Map<string, number[]>();
 let pool: pg.Pool | null = null;
-let tableReady: Promise<void> | null = null;
-
-const createTable = `
-  CREATE TABLE IF NOT EXISTS enquiry_rate (
-    ip text NOT NULL,
-    at timestamptz NOT NULL DEFAULT now()
-  )
-`;
-const createIndex = "CREATE INDEX IF NOT EXISTS enquiry_rate_ip_at ON enquiry_rate (ip, at)";
+const ensureSchema = publicRuntimeCheck("enquiryRate");
 
 export type RateQuery = (text: string, params?: unknown[]) => Promise<Array<{ n?: number | string }>>;
 
@@ -61,19 +55,12 @@ function enquiryPool(): pg.Pool | null {
   return pool;
 }
 
-async function ensureTable(db: pg.Pool): Promise<void> {
-  tableReady ??= (async () => {
-    await db.query(createTable);
-    await db.query(createIndex);
-  })().catch((error: unknown) => {
-    tableReady = null;
-    throw error;
-  });
-  return tableReady;
-}
-
 async function allowFromDatabase(ip: string, db: pg.Pool): Promise<boolean> {
-  await ensureTable(db);
+  const inspect: Query = async <T>(text: string, params: unknown[] = []) => {
+    const result = await db.query(text, params);
+    return result.rows as T[];
+  };
+  await ensureSchema(inspect);
   const client = await db.connect();
   try {
     await client.query("BEGIN");

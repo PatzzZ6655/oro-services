@@ -1,10 +1,9 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import pg from "pg";
+import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
 import { databaseConnectionString } from "@/lib/jobs/connection";
-import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { type Query } from "@/lib/jobs/queries";
 import { contactsSetupMissing } from "@/lib/platform/contacts/google-auth";
 import { countGoogleContacts } from "@/lib/platform/contacts/people-read";
 import { readContactsGrant, saveContactsGrant } from "@/lib/platform/contacts/token-store";
@@ -18,7 +17,7 @@ export type ContactsConnection = {
 };
 
 let pool: pg.Pool | null = null;
-let ready: Promise<void> | null = null;
+const ensureSchema = publicRuntimeCheck("contacts");
 
 function getPool(): pg.Pool {
   if (!pool) pool = new pg.Pool({ connectionString: databaseConnectionString(process.env.DATABASE_URL ?? ""), max: 1 });
@@ -30,25 +29,9 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
   return result.rows as T[];
 };
 
-function ensureTable(): Promise<void> {
-  if (!ready) {
-    const pending = (async () => {
-      for (const file of ["010_contacts_google_grant.sql", "011_contacts_google_audit.sql"]) {
-        const sql = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
-        for (const statement of sqlStatements(sql)) await getPool().query(statement);
-      }
-    })();
-    ready = pending.catch((error: unknown) => {
-      ready = null;
-      throw error;
-    });
-  }
-  return ready;
-}
-
 export async function storeContactsGrant(email: string, refreshToken: string): Promise<void> {
   if (!process.env.DATABASE_URL?.trim()) throw new Error("Contacts storage is not available.");
-  await ensureTable();
+  await ensureSchema(query);
   await saveContactsGrant(query, email, refreshToken);
 }
 
@@ -56,7 +39,7 @@ export async function loadContactsConnection(): Promise<ContactsConnection> {
   const missing = contactsSetupMissing();
   if (missing.length > 0) return { configured: false, missing, connected: false, count: null, readError: "" };
   try {
-    await ensureTable();
+    await ensureSchema(query);
     const grant = await readContactsGrant(query);
     if (!grant) return { configured: true, missing: [], connected: false, count: null, readError: "" };
     try {
@@ -72,7 +55,7 @@ export async function loadContactsConnection(): Promise<ContactsConnection> {
 
 export async function recordContactAudit(input: { actor: string; jobId: string; action: string; contactName: string; address: string; detail: string }): Promise<void> {
   if (!process.env.DATABASE_URL?.trim()) return;
-  await ensureTable();
+  await ensureSchema(query);
   const clip = (value: string, max: number) => value.replace(/[\u0000-\u001F]+/g, " ").trim().slice(0, max);
   await query(
     `INSERT INTO contacts_google_audit (id, actor, job_id, action, contact_name, address, detail) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -82,7 +65,7 @@ export async function recordContactAudit(input: { actor: string; jobId: string; 
 
 export async function loadContactsRefreshToken(): Promise<string | null> {
   if (contactsSetupMissing().length > 0) return null;
-  await ensureTable();
+  await ensureSchema(query);
   const grant = await readContactsGrant(query);
   return grant?.refreshToken ?? null;
 }

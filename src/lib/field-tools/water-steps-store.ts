@@ -1,16 +1,15 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import pg from "pg";
+import { publicRuntimeCheck } from "@/lib/jobs/public-schema-ready";
 import { databaseConnectionString } from "@/lib/jobs/connection";
-import { sqlStatements, type Query } from "@/lib/jobs/queries";
+import { type Query } from "@/lib/jobs/queries";
 import { isScenario, type WaterJob, type WaterJobSummary } from "@/lib/field-tools/water-steps";
 
 const jobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let pool: pg.Pool | null = null;
-let ready: Promise<void> | null = null;
+const ensureSchema = publicRuntimeCheck("waterSteps");
 
 function getPool(): pg.Pool {
   if (!pool) pool = new pg.Pool({ connectionString: databaseConnectionString(process.env.DATABASE_URL ?? ""), max: 1 });
@@ -22,17 +21,9 @@ const query: Query = async <T>(text: string, params: unknown[] = []) => {
   return result.rows as T[];
 };
 
-function migrate(): Promise<void> {
-  ready ??= (async () => {
-    const sql = readFileSync(join(process.cwd(), "db/migrations/005_water_steps.sql"), "utf8");
-    for (const statement of sqlStatements(sql)) await getPool().query(statement);
-  })();
-  return ready;
-}
-
 export async function waterStepsQuery(): Promise<Query> {
   if (!process.env.DATABASE_URL?.trim()) throw new Error("Water steps aren't connected.");
-  await migrate();
+  await ensureSchema(query);
   return query;
 }
 
