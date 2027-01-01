@@ -53,6 +53,30 @@ export async function loadOpenDepartures(jobId = ""): Promise<OpenDeparture[]> {
   }
 }
 
+/** Job and schedule screens use the same open-visit evidence as Today.
+ * Read-only; unlike the historical workflow bootstrap, this never executes DDL.
+ * Missing or conflicting identity must not imply a visit is open. */
+export async function readVerifiedOpenDeparture(query:Query,jobId:string,business:Business):Promise<boolean>{
+  if(!plainJobId(jobId))return false;
+  const rows=await query<DepartureRow>(openSql,[jobId]);
+  const scoped=rows.filter(row=>plainJobId(row.job_id)===plainJobId(jobId));
+  if(scoped.some(row=>{
+    if(row.business!==business||departureFromRow(row)?.business!==business)return true;
+    try{
+      const recorded=JSON.parse(row.result_text??"")?.business;
+      return (recorded==="emoro"||recorded==="emporo")&&recorded!==business;
+    }catch{return false}
+  }))return false;
+  return scoped.length>0;
+}
+export async function hasVerifiedOpenDeparture(jobId:string,business:Business):Promise<boolean>{
+  try{
+    const opened=await openBillingQuery();
+    if(!opened||opened.branch!==testBranchId)return false;
+    return await readVerifiedOpenDeparture(opened.query,jobId,business);
+  }catch{return false}
+}
+
 const skipFail = { ok: false as const, message: "The departure was not skipped. Nothing was sent." };
 
 /** Stores the skip. Later folder and Notion writes must not turn a stored skip into an error. */

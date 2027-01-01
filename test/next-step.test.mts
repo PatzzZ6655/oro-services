@@ -95,7 +95,9 @@ test("an in progress job asks to depart until a visit has Departed At, and a rea
   assert.equal(departed.action?.label, "Leave");
   assert.equal(working.items.find((item) => item.id === "intro")?.state, "done");
   const jumped = view({ status: "In Progress", hasTenantPhone: true, bookingAllowed: true });
-  assert.equal(jumped.action?.label, "Send intro email");
+  assert.equal(jumped.action?.label, "Review booking");
+  assert.equal(jumped.items.find((item) => item.id === "intro")?.state, "later");
+  assert.equal(jumped.items.find((item) => item.id === "intro")?.when, "");
   assert.equal(jumped.items.find((item) => item.id === "depart")?.state, "later");
   assert.equal(jumped.items.find((item) => item.id === "leave")?.state, "later");
   const skippedIntro = view({ status: "New Work Order", introStatus: "skipped", introSkippedAt: "2026-12-12T08:30:00.000Z", hasTenantPhone: true });
@@ -202,7 +204,7 @@ test("Book a time stays on the Jobs schedule page, including when native booking
   }, gated);
   assert.equal(card.items.find((item) => item.id === "book")?.label, "Book a time");
   assert.equal(card.items.find((item) => item.id === "book")?.href, `/jobs/schedule?job=${jobId}&business=emoro`);
-  assert.equal(card.action?.label, "Book a time");
+  assert.equal(card.action?.label, "Review contact & booking");
   assert.equal((card.items.find((item) => item.id === "book")?.href ?? "").includes("notion.so"), false);
   const onSchedule = schedulePageNextView(card);
   assert.equal(onSchedule.items.find((item) => item.id === "book")?.href, "#job-booking");
@@ -387,4 +389,64 @@ test("an earlier native job keeps its own Notion link", () => {
     }),
     "https://www.notion.so/43c91037f9ca816ba7f1d64dd546d191",
   );
+});
+
+test("advanced contact status suggests review, not a duplicate initial message, without inventing history", () => {
+  for (const status of ["Contacting Tenant 1", "Contacting Tenant 2", "Contacting Tenant 3 Cc PM", "Contacting Tenant (Waiting)", "Time Confirming"]) {
+    const facts = {status, hasTenantPhone:true, hasTenantEmail:true, smsOpened:true};
+    const card = view(facts);
+    assert.equal(card.action?.label, "Review contact & booking");
+    assert.equal(card.action?.href, links.book);
+    assert.equal(card.items.find(item=>item.id==="intro")?.state,"later");
+    assert.equal(card.items.find(item=>item.id==="intro")?.when,"");
+    assert.equal(card.items.find(item=>item.id==="intro")?.skippable,false);
+    assert.equal(card.items.find(item=>item.id==="sms")?.state,"done");
+    const opened = schedulePageNextView(card);
+    assert.equal(opened.action,null);
+    assert.match(opened.notice??"",/Missing history/);
+  }
+  const newJob=view({status:"Contacting Tenant 0",hasTenantEmail:true,hasTenantPhone:true});
+  assert.equal(newJob.action?.id,"intro");
+  const vacant=view({status:"Job Key Appointing",vacant:true,hasTenantPhone:true});
+  assert.equal(vacant.action?.label,"Text PM for keys");
+});
+
+test("waiting jobs do not suggest departure from an old appointment; an explicitly open visit still offers Leave", () => {
+  const now=new Date("2026-12-10T02:00:00Z");
+  const job:TodoJob={jobId:"fixture-waiting",business:"emoro",address:"Fictional property",tenant:"Fixture",
+    createdAt:"2026-12-09T00:00:00Z",status:"In Progress (Waiting)",scheduled:"2026-12-10T00:30:00Z",introStatus:"sent",smsOpened:true};
+  const card=view(job);
+  assert.equal(card.action,null);
+  assert.match(card.notice??"",/Review work progress/);
+  assert.equal(card.items.find(item=>item.id==="depart")?.state,"later");
+  assert.equal(jobsToDo([job],()=>links,now)[0]?.label,"Review work progress");
+  const visit={...job,openDeparture:true,departedAt:"2026-12-10T01:00:00Z"};
+  assert.equal(view(visit).action?.id,"leave");
+  assert.equal(jobsToDo([visit],()=>links,now)[0]?.label,"Leave · 完工");
+});
+
+test("open visit evidence for a specific work order reads once and rejects wrong or ambiguous brand",async()=>{
+  const {readVerifiedOpenDeparture}=await import("@/lib/jobs-app/open-departure");
+  const own={job_id:jobId,business:"emoro",departed_at:"2026-12-10T01:00:00Z",title:"Fixture",address:"Fictional",result_text:""};
+  const run=async(rows:typeof own[],expected:boolean)=>{
+    let count=0;
+    const query=(async (sql:string,params:unknown[])=>{
+      count++;
+      assert.match(sql,/^SELECT/);
+      assert.match(sql,/NOT EXISTS/);
+      assert.doesNotMatch(sql,/\b(?:INSERT|UPDATE|DELETE|CREATE|ALTER)\b/i);
+      assert.deepEqual(params,[jobId]);
+      return rows;
+    }) as import("@/lib/jobs/queries").Query;
+    assert.equal(await readVerifiedOpenDeparture(query,jobId,"emoro"),expected);
+    assert.equal(count,1);
+  };
+  await run([own],true);
+  await run([],false);
+  await run([{...own,business:"emporo"}],false);
+  await run([own,{...own,business:"emporo"}],false);
+  await run([{...own,job_id:"b".repeat(32)}],false);
+  await run([{...own,result_text:JSON.stringify({business:"emporo"})}],false);
+  const reverse=async()=>[{...own,business:"emporo",result_text:JSON.stringify({business:"emoro"})}];
+  assert.equal(await readVerifiedOpenDeparture(reverse as import("@/lib/jobs/queries").Query,jobId,"emporo"),false);
 });

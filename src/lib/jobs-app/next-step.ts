@@ -103,6 +103,8 @@ export type JobNextView = {
   action: JobNextAction | null;
   items: JobChecklistItem[];
   stage: string;
+  /** A paused/conflicting operational stage is guidance, never a fabricated step. */
+  notice?: string;
 };
 
 /** On the Schedule page the booking form is already below the next-step card. */
@@ -389,17 +391,44 @@ function stepsFor(facts: JobStepFacts, links: JobStepLinks): StepDraft[] {
   return steps;
 }
 
+/** Status is not evidence that a historical step was sent or skipped. It does
+ * tell us whether offering a new first-contact action is appropriate. */
+function pastInitialContact(facts: JobStepFacts): boolean {
+  if (facts.vacant || facts.statusStepMode === "redo") return false;
+  const status = text(facts.status);
+  return /^(?:Contacting Tenant (?:[123]\b|\(Waiting\))|Time Confirming$|In Progress\b|Return Visit$)/i.test(status);
+}
+function contactingReviewStage(facts: JobStepFacts): boolean {
+  return !facts.vacant && facts.statusStepMode !== "redo" &&
+    /^Contacting Tenant (?:[123]\b|\(Waiting\))|^Time Confirming$/i.test(text(facts.status));
+}
+function waitingWorkStage(facts: JobStepFacts): boolean {
+  return /^In Progress \(Waiting\)$/i.test(text(facts.status)) && !facts.openDeparture;
+}
+
 /** One primary button, then the checklist. A step with no working link is not the button. */
 export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextView {
   const steps = stepsFor(facts, links).map((step) => {
     const reopen = facts.statusStepMode === "redo" && step.done && stepIsAfterStatus(step.id, facts.status ?? "");
     return reopen ? { ...step, done: false, skipped: false, when: "" } : step;
   });
-  const open = steps.filter((step) => !step.done && !step.optional);
-  const pending = open.find((step) => step.href && step.button) ?? open[0];
-  const action = pending && pending.href && pending.button ? { id: pending.id, label: pending.button, href: pending.href } : null;
+  const allOpen = steps.filter((step) => !step.done && !step.optional);
+  const pastContact = pastInitialContact(facts);
+  const open = pastContact ? allOpen.filter(step => step.id !== "intro" && step.id !== "sms") : allOpen;
+  const contactReview = contactingReviewStage(facts) && !facts.openDeparture;
+  const waiting = waitingWorkStage(facts);
+  const pending = waiting ? undefined : contactReview ? open.find(step => step.id === "book") :
+    (facts.openDeparture && (pastContact || mapStatus(text(facts.status))?.main === "in_progress") ? open.find(step => step.id === "leave") : undefined) ??
+    open.find((step) => step.href && step.button) ?? open[0];
+  const unverifiedBooking = pastContact && pending?.id === "book" && !booked(facts);
+  const notice = waiting ? "Review work progress before booking or departing." :
+    contactReview ? "Review contact attempts and confirm the next booking step. Missing history is not a reason to resend an intro." : undefined;
+  const action: JobNextAction | null = waiting ? null : contactReview && links.book ?
+    { id: "book", label: "Review contact & booking", href: links.book } :
+    pending && pending.href && pending.button ? { id: pending.id, label: unverifiedBooking ? "Review booking" : pending.button, href: pending.href } : null;
   return {
     action,
+    ...(notice ? { notice } : {}),
     stage: stageLine(facts.status ?? "", { language: facts.language, chaseStep: facts.chaseStep }),
     items: steps.map((step) => {
       const redo = facts.statusStepMode === "redo" && !step.done && stepIsAfterStatus(step.id, facts.status ?? "");
@@ -410,7 +439,7 @@ export function jobNextView(facts: JobStepFacts, links: JobStepLinks): JobNextVi
         state: step.skipped ? "skipped" as const : step.id === "intro" && introBounced(facts) ? "bounced" as const : step.done ? "done" as const : step.id === pending?.id ? "next" as const : "later" as const,
         when: step.done && !step.skipped ? step.when : "",
         href: step.href,
-        skippable: !step.done && (step.id === "intro" || step.id === "sms" || step.id === "book"),
+        skippable: !waiting && !step.done && (step.id === "book" || !pastContact && (step.id === "intro" || step.id === "sms")),
         skipped: step.skipped === true,
         kept: facts.statusStepMode === "kept" && step.done,
         redo,
@@ -501,7 +530,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       });
       continue;
     }
-    if (visitStartPast(job, now) && !todoClosed(job.status)) {
+    if (visitStartPast(job, now) && !todoClosed(job.status) && !waitingWorkStage(job) && !contactingReviewStage(job)) {
       rows.push({
         jobId: job.jobId,
         business: job.business,
@@ -525,7 +554,7 @@ export function jobsToDo(jobs: readonly TodoJob[], linksFor: (job: TodoJob) => J
       business: job.business,
       address: job.address || job.title || "Job",
       tenant: jobContactLine(job),
-      label: job.contactReview && contactBookingAction(view.action?.id) ? contactReviewLabel : view.action?.label || text(job.status) || "Open job",
+      label: job.contactReview && contactBookingAction(view.action?.id) ? contactReviewLabel : view.action?.label || (waitingWorkStage(job) ? "Review work progress" : text(job.status)) || "Open job",
       href: `/jobs/job/${encodeURIComponent(job.jobId)}?business=${encodeURIComponent(job.business)}`,
       createdAt: text(job.createdAt),
       stage: view.stage,

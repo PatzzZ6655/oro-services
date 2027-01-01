@@ -6,6 +6,7 @@ import { jobMailFrom } from "@/lib/platform/job-mail/letters";
 import { sendGmailMessage } from "@/lib/gmail";
 import { jobsJson } from "@/lib/jobs-app/guard";
 import { loadJob } from "@/lib/jobs-app/job-record";
+import { hasVerifiedOpenDeparture } from "@/lib/jobs-app/open-departure";
 import { loadVisitDepartedAt } from "@/lib/jobs-app/visit-departed";
 import { loadJobStepMarks } from "@/lib/platform/jobs/step-marks";
 import { listNoteJobs } from "@/lib/jobs-app/job-notes-store";
@@ -199,6 +200,7 @@ async function oneJob(jobId: string, businessRaw: string) {
       emailMsgId: loaded.job.emailMsgId ?? "",
       departedAt: loaded.job.departedAt ?? "",
       visitDepartedAt: await loadVisitDepartedAt(business, loaded.job.jobId),
+      openDeparture: await hasVerifiedOpenDeparture(loaded.job.jobId,business),
       ...(await loadJobStepMarks([loaded.job.jobId])).get(loaded.job.jobId.replace(/-/g, "")),
       completedAt: loaded.job.completedAt ?? "",
       completionEmailed: loaded.job.completionEmailed === true,
