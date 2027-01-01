@@ -340,3 +340,25 @@ test("A9 admission permits only exact registered 076 field draft schema and refu
   assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_076_incomplete"});
  }finally{await d.close()}
 });
+
+test("A9 admission permits only exact registered 077 append-only catalogue after 076",async()=>{
+ const d=await db();try{
+  const {N2_MIGRATION_ID,N2_MIGRATION_SHA256}=await import("@/lib/platform/cutover/n2-formal-schema");
+  const {FIELD_DRAFT_MIGRATION,FIELD_DRAFT_MIGRATION_SHA256}=await import("@/lib/platform/reports/plumbing/field-draft-schema");
+  const {SERVICE_LIBRARY_MIGRATION,SERVICE_LIBRARY_MIGRATION_SHA256,serviceLibrarySchemaStatus}=await import("@/lib/platform/service-catalogue/library-runtime");
+  const sql=(name:string)=>readFileSync(new URL("../db/migrations/"+name,import.meta.url),"utf8");
+  const register=(q:typeof d.query,id:string,checksum:string)=>q("SELECT platform.register_schema_migration($1,$2,'fixture','synthetic')",[id,checksum]);
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.n2_apply_approved='1'");await q(sql(N2_MIGRATION_ID));await register(q,N2_MIGRATION_ID,N2_MIGRATION_SHA256)});
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.report_field_draft_apply_approved='1'");await q(sql(FIELD_DRAFT_MIGRATION));await register(q,FIELD_DRAFT_MIGRATION,FIELD_DRAFT_MIGRATION_SHA256)});
+  assert.equal(await serviceLibrarySchemaStatus(d.query),"absent");assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:true});
+  await assert.rejects(runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.service_library_apply_approved='1'");await q(sql(SERVICE_LIBRARY_MIGRATION));}),/isolated-only|exact approved/);
+  assert.equal(await serviceLibrarySchemaStatus(d.query),"absent");
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.service_library_isolated_approved='1'");await q(sql(SERVICE_LIBRARY_MIGRATION));});
+  assert.equal(await serviceLibrarySchemaStatus(d.query),"partial");assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_077_ledger_mismatch"});
+  await register(d.query,SERVICE_LIBRARY_MIGRATION,SERVICE_LIBRARY_MIGRATION_SHA256);
+  assert.equal(await serviceLibrarySchemaStatus(d.query),"ready");assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:true});
+  assert.deepEqual(await d.query("SELECT count(*)::int AS n FROM platform.service_catalogue"),[{n:0}]);
+  await d.query("ALTER TABLE platform.service_catalogue DISABLE TRIGGER service_library_immutable");
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_077_incomplete"});
+ }finally{await d.close()}
+});

@@ -122,6 +122,9 @@ const CLOSED_REASONS = new Set([
   "schema_074_requires_073",
   "schema_074_incomplete",
   "schema_074_ledger_mismatch",
+  "schema_077_requires_076",
+  "schema_077_incomplete",
+  "schema_077_ledger_mismatch",
   "schema_076_requires_074",
   "schema_076_incomplete",
   "schema_076_ledger_mismatch",
@@ -262,6 +265,7 @@ export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 = [...PRODUCTION_SCH
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072, "073_a12_workbench_persistence.sql"] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073, "074_n2_authority_registry.sql"] as const;
 export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_076 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074, "076_job_report_field_drafts.sql"] as const;
+export const PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_077 = [...PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_076, "077_service_price_library.sql"] as const;
 const REJECTED_TLS_MODES = new Set(["disable", "allow", "prefer", "require", "verify-ca"]);
 
 export function sha256Hex(bytes: Uint8Array | string): string {
@@ -562,7 +566,8 @@ export async function assertMigrationChecksumIntegrity(input: {
     const post073=recordedIds.has("073_a12_workbench_persistence.sql");
     const post074=recordedIds.has("074_n2_authority_registry.sql");
     const post076=recordedIds.has("076_job_report_field_drafts.sql");
-    const expectedList = post076?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_076:post074?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074:post073?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073:post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
+    const post077=recordedIds.has("077_service_price_library.sql");
+    const expectedList = post077?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_077:post076?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_076:post074?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_074:post073?PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073:post072 ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_072 : post071
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_071
       : post070
       ? PRODUCTION_SCHEMA_MIGRATION_WHITELIST
@@ -578,6 +583,7 @@ export async function assertMigrationChecksumIntegrity(input: {
       return { ok: false, reason: "migration_ledger_incomplete" };
     }
     if (post070 && !post069) return { ok: false, reason: "schema_070_requires_069" };
+    if(post077&&!post076)return {ok:false,reason:"schema_077_requires_076"};
     if(post076&&!post074)return {ok:false,reason:"schema_076_requires_074"};
     if(post074&&!post073)return {ok:false,reason:"schema_074_requires_073"};
     if(post073&&!post072)return {ok:false,reason:"schema_073_requires_072"};
@@ -621,6 +627,7 @@ export async function assertMigrationChecksumIntegrity(input: {
         }
       } catch { return {ok:false,reason:"schema_074_incomplete"}; }
     }
+    if(post074){const {serviceLibrarySchemaStatus}=await import("@/lib/platform/service-catalogue/library-runtime");const library=await serviceLibrarySchemaStatus(input.query);if(post077&&library!=="ready")return {ok:false,reason:"schema_077_incomplete"};if(!post077&&library!=="absent")return {ok:false,reason:"schema_077_ledger_mismatch"};}
     if(post074){const {fieldDraftSchemaStatus}=await import("@/lib/platform/reports/plumbing/field-draft-schema");const fieldDraft=await fieldDraftSchemaStatus(input.query);if(post076&&fieldDraft!=="ready")return {ok:false,reason:"schema_076_incomplete"};if(!post076&&fieldDraft!=="absent")return {ok:false,reason:"schema_076_ledger_mismatch"};}
     if(post072){const {a12SchemaStatus}=await import("@/lib/platform/workbench/a12/schema");const a12=await a12SchemaStatus(input.query);if(post073&&a12!=="ready")return {ok:false,reason:"schema_073_incomplete"};if(!post073&&a12!=="absent")return {ok:false,reason:"schema_073_ledger_mismatch"};}
     if (post071 && !post072) {

@@ -1,14 +1,23 @@
--- Isolated-only candidate. Supersedes the never-applied 055 shape only after
--- separately approved installation, exact ledger/target reconciliation and tests.
--- Does not seed rates or alter any existing business or historical price table.
-DO $$ BEGIN
- IF current_setting('oro.service_library_isolated_approved',true) IS DISTINCT FROM '1'
- OR NOT (current_database() ~ '^a2_[a-f0-9]{32}$' AND host(inet_server_addr()) IN ('127.0.0.1','::1')
+-- Additive candidate for a later separately approved exact-target install.
+-- No rate seed, business write, existing table alteration, or deployment hook.
+DO $$ DECLARE
+ isolated_target boolean := (current_database() ~ '^a2_[a-f0-9]{32}$' AND host(inet_server_addr()) IN ('127.0.0.1','::1')
      AND COALESCE(current_setting('neon.branch_id',true),'')=''
      AND COALESCE(current_setting('neon.project_id',true),'')=''
-     AND COALESCE(current_setting('neon.endpoint_id',true),'')='') IS TRUE
- THEN RAISE EXCEPTION 'Service library candidate is isolated-only'; END IF;
- IF to_regclass('platform.service_catalogue') IS NOT NULL THEN
+     AND COALESCE(current_setting('neon.endpoint_id',true),'')='') IS TRUE;
+ exact_target boolean := (current_database()='neondb'
+    AND current_setting('neon.project_id',true)='holy-heart-67062063'
+    AND current_setting('neon.branch_id',true)='br-soft-paper-a7pdzxfd'
+    AND current_setting('neon.endpoint_id',true)='ep-floral-hill-a7fyjkwf') IS TRUE;
+BEGIN
+ IF isolated_target AND current_setting('oro.service_library_isolated_approved',true)='1' THEN
+   NULL;
+ ELSIF exact_target AND current_setting('oro.service_library_apply_approved',true)='1' THEN
+   IF NOT EXISTS(SELECT 1 FROM platform.schema_migrations WHERE migration_id='076_job_report_field_drafts.sql' AND checksum='090d9f98adf05c8543cec935d2780cb7bcf3958912eb744bc2cbd5ea8f649a1d') OR to_regclass('platform.job_report_drafts') IS NULL THEN
+     RAISE EXCEPTION 'Service library requires exact registered 076 field draft schema';
+   END IF;
+ ELSE RAISE EXCEPTION 'Service library candidate is isolated-only or requires exact approved production admission'; END IF;
+ IF to_regclass('platform.service_catalogue') IS NOT NULL OR to_regprocedure('platform.service_library_append_guard()') IS NOT NULL OR to_regprocedure('platform.service_library_immutable()') IS NOT NULL OR EXISTS(SELECT 1 FROM platform.schema_migrations WHERE migration_id IN ('055_service_catalogue.sql','077_service_price_library.sql')) THEN
    RAISE EXCEPTION 'Existing catalogue requires explicit reconciliation';
  END IF;
 END $$;
