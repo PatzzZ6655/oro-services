@@ -9,7 +9,8 @@ import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
-import type { PriceSelection } from "@/lib/platform/service-catalogue/library";
+import { DocumentWorkspace, DocumentDraftPreview, DocumentFileReview } from "./document-workspace";
+import type { PriceSelection, PriceSnapshot } from "@/lib/platform/service-catalogue/library";
 import { ReportDocumentImport } from "./report-document-import";
 import { ServicePricingWorkflow } from "@/components/jobs/service-pricing-workflow";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
@@ -314,10 +315,14 @@ function InvoiceWizardForJob({
   const usesCatalogue=catalogueLive&&form.catalogueMode;
   const narrativeText = form.narrativeBuffer ?? formatInvoiceNarrative(form);
   const [copyStatus,setCopyStatus]=useState("");
+  const [previewPrice,setPreviewPrice]=useState<PriceSnapshot|null>(null);
   const narrativeRef=useRef<HTMLTextAreaElement>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
-  const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
+  const patch = (next: Partial<Saved>) => {
+    if (next.invoiceType !== undefined || next.catalogueMode !== undefined) setPreviewPrice(null);
+    setForm((current) => ({ ...current, ...next }));
+  };
   const workspaceDirty = form.step !== "ready" && (form.step !== "type" || Boolean(form.dictation.trim() || form.primaryObjective.trim() || form.tasks.some((task) => task.text.trim() || task.label.trim())));
   useEffect(() => {
     onWorkspaceState?.({ step: form.step, busy: Boolean(busy), dirty: workspaceDirty });
@@ -700,6 +705,7 @@ function InvoiceWizardForJob({
           <WizardButton desk={desk} type="button" onClick={() => patch({ step: "dictate" })}>
             Continue
           </WizardButton>
+          {inWorkspace && unifiedNarrative ? <button type="button" className="hidden min-[1100px]:block min-h-11 rounded-xl border border-slate-300 text-sm font-semibold" onClick={enterManually}>Open document editor (manual)</button> : null}
         </div>
       ) : null}
       {form.step === "dictate" && !busy ? (
@@ -738,6 +744,7 @@ function InvoiceWizardForJob({
         </div>
       ) : null}
       {form.step === "edit" && !busy ? (
+        <DocumentWorkspace preview={<DocumentDraftPreview business={business} kind="Tax Invoice" address={form.address} customer={form.clientName} reference={form.invoiceNumber} wording={unifiedNarrative?narrativeText:formatInvoiceNarrative(form)} price={form.invoiceType==="general"?previewPrice:null} unapplied={narrativeDirty}/>}>
         <div className="flex flex-col gap-4">
           {form.manualDraft ? <p className={textClass}>Manual entry. Review the work and amounts before creating the draft.</p> : null}
           {form.manualDraft && form.dictation.trim() ? <details className="rounded-xl border border-neutral-200 p-3">
@@ -756,7 +763,7 @@ function InvoiceWizardForJob({
               <h2 className="text-base font-semibold">Invoice wording</h2>
               <p className="text-sm text-slate-600">Write, copy or paste the three sections together. No amounts or identity information are copied from this box.</p>
             </div>
-            <ReportDocumentImport business={business} jobId={jobId} kind="invoice" onUse={value=>{if(value.kind==="invoice"){patch({narrativeBuffer:value.wording,cataloguePricing:null});setCopyStatus("Imported report wording; review and apply before creating.");}}}/>
+            <ReportDocumentImport business={business} jobId={jobId} kind="invoice" onUse={value=>{if(value.kind==="invoice"){setPreviewPrice(null);patch({narrativeBuffer:value.wording,cataloguePricing:null});setCopyStatus("Imported report wording; review and apply before creating.");}}}/>
             <textarea ref={narrativeRef} aria-label="Project scope, work completed and recommendations" className={`${inputClass} min-h-72 py-3 leading-relaxed`} rows={14} value={narrativeText} maxLength={12000} onChange={event=>{patch({narrativeBuffer:event.target.value});setCopyStatus("");}} />
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={async()=>{try{await navigator.clipboard.writeText(narrativeText);setCopyStatus("Copied");}catch{narrativeRef.current?.focus();narrativeRef.current?.select();setCopyStatus("Selected. Copy using your keyboard.");}}}>Copy wording</button>
@@ -855,7 +862,7 @@ function InvoiceWizardForJob({
           ) : null}
           <PriceHintLine business={business} text={`${form.primaryObjective} ${form.tasks.map((task) => `${task.label} ${task.text}`).join(" ")} ${form.dictation}`} />
           {catalogueLive?<label className={checkClass}><input type="checkbox" className="h-6 w-6 accent-black" checked={form.catalogueMode} onChange={e=>patch({catalogueMode:e.target.checked,cataloguePricing:null})}/>Use reviewed service-library pricing</label>:null}
-          {native&&form.invoiceType==="general"&&(!catalogueLive||usesCatalogue)?<ServicePricingWorkflow business={business} jobId={jobId} documentKind="general_invoice" onVerified={usesCatalogue?value=>patch({cataloguePricing:value}):undefined} onInvalidate={()=>patch({cataloguePricing:null})}/>:null}
+          {native&&form.invoiceType==="general"&&(!catalogueLive||usesCatalogue)?<ServicePricingWorkflow business={business} jobId={jobId} documentKind="general_invoice" onVerified={usesCatalogue?value=>patch({cataloguePricing:value}):undefined} onInvalidate={()=>patch({cataloguePricing:null})} onSnapshot={setPreviewPrice}/>:null}
           {!usesCatalogue?<><div className="flex flex-col gap-2">
             <p className={textClass}>Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
@@ -940,8 +947,10 @@ function InvoiceWizardForJob({
             Create
           </WizardButton>
         </div>
+        </DocumentWorkspace>
       ) : null}
       {form.step === "ready" && !busy ? (
+        <DocumentWorkspace preview={<DocumentFileReview pdfHref={form.pdfUrl} sourceHref={googleDocId(form.docUrl)?`https://docs.google.com/document/d/${googleDocId(form.docUrl)}`:undefined}/>}>
         <div className="flex flex-col gap-4">
           <p className={headingClass}>{form.createdMessage || "Word draft is ready."}</p>
           {form.isTest ? <p className={textClass}>Test document.</p> : null}
@@ -959,6 +968,7 @@ function InvoiceWizardForJob({
             Done
           </WizardButton>
         </div>
+        </DocumentWorkspace>
       ) : null}
     </InvoiceFrame>
   );
