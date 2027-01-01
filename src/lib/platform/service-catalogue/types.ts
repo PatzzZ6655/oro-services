@@ -27,6 +27,9 @@ export type ServiceCatalogueItem = {
   additionalRateExGstCents: number | null;
   /** Optional inclusive advertised rate; calculate GST from the exact inclusive amount. */
   additionalRateIncGstCents?: number;
+  /** Actual rounded labour time for compatible tasks; the optional standalone tariff overrides only an independent attendance. */
+  actualTimeOnly?: true;
+  standaloneMinimum?: { includedMinutes: number; standardRateExGstCents: number };
   sameVisitEligible: boolean;
   gstApplicable: boolean;
   active: boolean;

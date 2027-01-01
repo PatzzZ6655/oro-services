@@ -6,7 +6,7 @@ import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
 import {computeMigrationChecksum} from "@/lib/platform/migrations/ledger";
 import {serviceLibrarySchemaReady} from "@/lib/platform/service-catalogue/library-runtime";
 import {initialServiceVersions,catalogueAsOf,priceLibrarySelection} from "@/lib/platform/service-catalogue/library";
-import {appendApprovedVersion,loadLibraryVersions} from "@/lib/platform/service-catalogue/library-store";
+import {appendApprovedVersion,loadLibraryVersions,buildInitialInternalLibrarySeed} from "@/lib/platform/service-catalogue/library-store";
 
 const migrationName="077_service_price_library.sql";
 const migration=readFileSync(new URL("../db/migrations/"+migrationName,import.meta.url),"utf8");
@@ -49,6 +49,27 @@ test("PG16 service library: isolated migration, scoped reads, append-only versio
   assert.deepEqual(await d.query("SELECT count(*)::text AS n FROM platform.jobs"),before);
   await d.query("ALTER TABLE platform.service_catalogue DISABLE TRIGGER service_library_immutable");
   assert.equal(await serviceLibrarySchemaReady(d.query),false);
+ }finally{await d.close();}
+});
+
+test("PG16 initial private seed atomically inserts one version for each of 36 services",async()=>{
+ const d=await openIsolatedPg({migrations:["063_schema_migration_ledger.sql"]});
+ try{
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.service_library_isolated_approved='1'");await q(migration);});
+  await d.query("SELECT platform.register_schema_migration($1,$2,'fixture','isolated test only')",[migrationName,computeMigrationChecksum(migration)]);
+  const date="2027-01-04";
+  const records=buildInitialInternalLibrarySeed(date,"Fixture owner","fixture-approved-manifest");
+  await runQueryTransaction(d.query,async q=>{for(const row of records)await appendApprovedVersion(q,"oro",row);});
+  const rows=await loadLibraryVersions(d.query,"oro",date);
+  assert.deepEqual(rows.sort((a,b)=>a.serviceId.localeCompare(b.serviceId)),records);
+  assert.equal(rows.length,36);
+  assert.ok(rows.every(r=>r.version===1&&r.effectiveFrom===date&&!r.public));
+  const seedInput={orgId:"oro",billingEntity:"emoro" as const,asOf:date,attendances:[{attendanceId:"fixture",serviceIds:["emb-handy-general-labour"],handymanMinutes:30}],items:[],custom:[]};
+  assert.equal(priceLibrarySelection(seedInput,rows).totalIncGstCents,12000);
+  assert.equal(priceLibrarySelection({...seedInput,attendances:[{attendanceId:"fixture",serviceIds:["emb-handy-general-labour","emp-plumb-general-first-hour"],handymanMinutes:30,plumbingMinutes:30}]},rows).totalIncGstCents,19400);
+  await assert.rejects(loadLibraryVersions(d.query,"oro","2027-01-03"),/unavailable or empty/);
+  await assert.rejects(runQueryTransaction(d.query,async q=>{for(const row of records)await appendApprovedVersion(q,"oro",row);}),/Invalid version/);
+  assert.equal((await loadLibraryVersions(d.query,"oro",date)).length,36);
  }finally{await d.close();}
 });
 

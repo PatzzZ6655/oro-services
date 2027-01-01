@@ -1,6 +1,6 @@
 import { splitInclusiveGst } from "./money";
 import type { Query } from "@/lib/jobs/queries";
-import { catalogueAsOf, type Rate, type ServiceVersion } from "./library";
+import { catalogueAsOf, initialServiceVersions, type Rate, type ServiceVersion } from "./library";
 import type { Business } from "@/lib/jobs-app/types";
 import type { ServiceCatalogueItem,TradeCategory } from "./types";
 
@@ -47,6 +47,16 @@ export function validatedRate(value:unknown,row:Pick<ServiceVersion,"orgId"|"ser
      if(!service.gstApplicable||splitInclusiveGst(inc).amountExGstCents!==service.additionalRateExGstCents)throw new Error("Inclusive rate does not match the exact net component.");
      service.additionalRateIncGstCents=inc;
    }
+   if(s.actualTimeOnly!==undefined){
+     if(s.actualTimeOnly!==true||row.trade!=="handyman"||includedMinutes!==incrementMinutes||service.standardRateExGstCents!==service.additionalRateExGstCents||service.additionalRateIncGstCents!==undefined)throw new Error("Invalid actual-time tariff.");
+     service.actualTimeOnly=true;
+   }
+   if(s.standaloneMinimum!==undefined){
+     const standalone=object(s.standaloneMinimum);
+     const duration=integer(standalone.includedMinutes,incrementMinutes,1440), amount=integer(standalone.standardRateExGstCents,1);
+     if(service.actualTimeOnly!==true||duration%incrementMinutes!==0||amount<(duration/incrementMinutes)*service.additionalRateExGstCents!)throw new Error("Invalid standalone minimum.");
+     service.standaloneMinimum={includedMinutes:duration,standardRateExGstCents:amount};
+   }
    return {kind:"timed",service};
  }
  throw new Error("Unsupported rate type.");
@@ -64,6 +74,22 @@ export function validatedVersion(row:ApprovedRateRecord):ApprovedRateRecord{
  catalogueAsOf([row],row.orgId,row.effectiveFrom);
  return {...row,aliases:[...row.aliases],rate};
 }
+/** Builds the initial private library from the latest reviewed candidates, not their
+ * historical fixture versions. An operator separately approves the exact rows
+ * and effective date. No IO, publication or implicit seed is performed here. */
+export function buildInitialInternalLibrarySeed(effectiveDate:string,approvedBy:string,approvalRef:string):ApprovedRateRecord[]{
+ if(effectiveDate<"2027-01-01")throw new Error("The initial library cannot be backdated.");
+ const candidates=catalogueAsOf(initialServiceVersions,"oro",effectiveDate);
+ if(candidates.length!==36||candidates.filter(r=>r.rate.kind==="quote_required").length!==30)throw new Error("Initial service inventory requires review.");
+ return candidates.map(row=>validatedVersion({
+  ...structuredClone(row),version:1,effectiveFrom:effectiveDate,public:false,approvedBy,approvalRef,
+  source:row.rate.kind==="quote_required"?"Internal service category only; no standard price approved":
+    row.serviceId==="emp-plumb-general-first-hour"?"Owner-confirmed ordinary plumbing tariff; initial private library":
+    row.rate.kind==="timed"&&row.rate.service.actualTimeOnly?"Owner-confirmed handyman standalone and combined tariff; initial private library":
+    "Existing catalogue rate copied into initial private library",
+ })).sort((a,b)=>a.serviceId.localeCompare(b.serviceId));
+}
+
 function decode(row:Row):ApprovedRateRecord{
  const base={orgId:row.org_id,serviceId:row.service_id,version:row.version,effectiveFrom:row.effective_from,name:row.service_name,aliases:row.aliases,catalogueBrand:row.catalogue_brand,trade:row.trade_category,active:row.active,public:row.public_visible,source:row.source_ref,approvedBy:row.approved_by,approvalRef:row.approval_ref};
  return validatedVersion({...base,rate:validatedRate(row.rate_spec,base)});
