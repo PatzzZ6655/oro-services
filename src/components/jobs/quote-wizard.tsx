@@ -8,6 +8,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
+import { ServicePricingWorkflow } from "@/components/jobs/service-pricing-workflow";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
 import { appendDictation } from "@/lib/jobs-app/dictation";
@@ -501,6 +502,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
           </label>
           <PriceHintLine business={business} text={`${description} ${brief}`} />
+          <ServicePricingWorkflow business={business} jobId={jobId} documentKind="quote"/>
           <div className="grid grid-cols-2 gap-2">
             <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
             <JobsButton type="button" aria-pressed={pricing === "two"} variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>

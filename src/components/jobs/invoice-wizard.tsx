@@ -8,6 +8,7 @@ import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
+import { ServicePricingWorkflow } from "@/components/jobs/service-pricing-workflow";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import type { InvoiceWorkspaceState } from "@/lib/jobs-app/invoice-workspace";
 import { choiceButtonClass } from "@/components/jobs/choice-style";
@@ -34,6 +35,7 @@ import {
   type NotesMode,
   type QaChoice,
 } from "@/lib/jobs-app/invoice";
+import { formatInvoiceNarrative, parseInvoiceNarrative } from "@/lib/jobs-app/invoice-narrative";
 import { appendDictation } from "@/lib/jobs-app/dictation";
 import { readInvoiceHandoff } from "@/lib/jobs-app/leave-draft";
 import type { Business } from "@/lib/jobs-app/types";
@@ -116,6 +118,7 @@ type Saved = {
   photoOptions: { label: string; on: boolean }[];
   primaryObjective: string;
   tasks: InvoiceTask[];
+  narrativeBuffer: string | null;
   recommendationOn: boolean;
   recommendation: string;
   notesMode: NotesMode;
@@ -161,6 +164,7 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     photoOptions: [],
     primaryObjective: "",
     tasks: [{ label: "", text: "" }],
+    narrativeBuffer: null,
     recommendationOn: false,
     recommendation: "",
     notesMode: "remove",
@@ -203,6 +207,7 @@ function readSaved(jobId: string, business: Business, clientName: string, addres
       ...value,
       jobId,
       invoiceType: invoiceTypes.includes(value.invoiceType as InvoiceType) ? (value.invoiceType as InvoiceType) : "general",
+      narrativeBuffer: typeof value.narrativeBuffer === "string" ? value.narrativeBuffer.slice(0,12000) : null,
       tasks: Array.isArray(value.tasks) && value.tasks.length > 0 ? value.tasks.slice(0, 12) : fresh.tasks,
       notesMode: isNotesMode(value.notesMode) ? value.notesMode : "remove",
       qaBox: isQaChoice(value.qaBox) ? value.qaBox : "keep",
@@ -292,6 +297,11 @@ function InvoiceWizardForJob({
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
   const pending = useRef(false);
   const native = testJob || liveInvoice;
+  const unifiedNarrative = native && (form.invoiceType === "general" || form.invoiceType === "final");
+  const narrativeDirty = form.narrativeBuffer !== null;
+  const narrativeText = form.narrativeBuffer ?? formatInvoiceNarrative(form);
+  const [copyStatus,setCopyStatus]=useState("");
+  const narrativeRef=useRef<HTMLTextAreaElement>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [typeChoices, setTypeChoices] = useState<{ type: string; available: boolean; note: string }[]>([]);
   const patch = (next: Partial<Saved>) => setForm((current) => ({ ...current, ...next }));
@@ -479,6 +489,7 @@ function InvoiceWizardForJob({
 
   async function generate() {
     if (pending.current) return;
+    if(narrativeDirty){setError("Apply the edited invoice wording before creating the draft.");return;}
     if (form.manualDraft && !manualInvoiceContentReady(form)) {
       setError("Enter the reviewed work or scope before creating the invoice.");
       return;
@@ -544,6 +555,7 @@ function InvoiceWizardForJob({
 
   async function revise(message: string) {
     if (pending.current) return;
+    if(narrativeDirty){setError("Apply the edited invoice wording before revising.");return;}
     pending.current = true;
     setBusy("Rewriting");
     setError("");
@@ -609,6 +621,7 @@ function InvoiceWizardForJob({
       disabled={Boolean(busy)}
       className={desk ? "w-fit text-sm font-semibold text-slate-900 underline disabled:opacity-40" : "min-h-11 text-base font-semibold underline disabled:opacity-40"}
       onClick={() => {
+        if(narrativeDirty){setError("Apply or discard the edited wording before going back.");return;}
         setError("");
         if (form.step === "type") onBack();
         else if (form.step === "context" || form.step === "dictate") patch({ step: form.step === "dictate" ? "context" : "type" });
@@ -721,6 +734,23 @@ function InvoiceWizardForJob({
               {differences.map((row) => <p key={row.label} className="mt-1">{row.label}: quote {row.quote}, invoice {row.invoice}</p>)}
             </section>
           ) : null}
+          {unifiedNarrative ? <section className="rounded-xl border border-slate-200 p-3 flex flex-col gap-3">
+            <div>
+              <h2 className="text-base font-semibold">Invoice wording</h2>
+              <p className="text-sm text-slate-600">Write, copy or paste the three sections together. No amounts or identity information are copied from this box.</p>
+            </div>
+            <textarea ref={narrativeRef} aria-label="Project scope, work completed and recommendations" className={`${inputClass} min-h-72 py-3 leading-relaxed`} rows={14} value={narrativeText} maxLength={12000} onChange={event=>{patch({narrativeBuffer:event.target.value});setCopyStatus("");}} />
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={async()=>{try{await navigator.clipboard.writeText(narrativeText);setCopyStatus("Copied");}catch{narrativeRef.current?.focus();narrativeRef.current?.select();setCopyStatus("Selected. Copy using your keyboard.");}}}>Copy wording</button>
+              <button type="button" className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40" disabled={!narrativeDirty} onClick={()=>{const result=parseInvoiceNarrative(narrativeText);if(!result.ok){setError(result.error);return;}patch({...result.value,narrativeBuffer:null});setError("");setCopyStatus("Wording applied");}}>Apply wording</button>
+              {narrativeDirty?<button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>{patch({narrativeBuffer:null});setError("");setCopyStatus("Unapplied changes discarded");}}>Discard unapplied edit</button>:null}
+            </div>
+            <p role="status" className="text-xs text-slate-600">{narrativeDirty?"Unapplied wording. Apply before generating.":copyStatus}</p>
+            {form.recommendationOn && !form.recommendation.trim()?<p className="text-sm text-slate-600">No recommendation entered.</p>:null}
+          </section> : null}
+          {!unifiedNarrative || !narrativeDirty ? <details open={!unifiedNarrative} className={unifiedNarrative?"rounded-xl border border-slate-200 p-3":""}>
+          <summary className={unifiedNarrative?"cursor-pointer text-sm font-semibold":"sr-only"}>Detailed wording fields</summary>
+          <div className="flex flex-col gap-3">
           <label className={labelClass}>
             Primary objective
             <textarea value={form.primaryObjective} onChange={(event) => patch({ primaryObjective: event.target.value })} rows={3} className={`${inputClass} py-3`} />
@@ -747,6 +777,7 @@ function InvoiceWizardForJob({
           {form.recommendationOn ? (
             <textarea value={form.recommendation} onChange={(event) => patch({ recommendation: event.target.value })} rows={3} className={`${inputClass} py-3`} />
           ) : null}
+          </div></details>:null}
           {native ? null : <label className={labelClass}>
             Notes
             <select value={form.notesMode} onChange={(event) => patch({ notesMode: event.target.value as NotesMode })} className={inputClass}>
@@ -805,6 +836,7 @@ function InvoiceWizardForJob({
             </div>
           ) : null}
           <PriceHintLine business={business} text={`${form.primaryObjective} ${form.tasks.map((task) => `${task.label} ${task.text}`).join(" ")} ${form.dictation}`} />
+          {native&&form.invoiceType==="general"?<ServicePricingWorkflow business={business} jobId={jobId} documentKind="general_invoice"/>:null}
           <div className="flex flex-col gap-2">
             <p className={textClass}>Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
@@ -852,7 +884,7 @@ function InvoiceWizardForJob({
               ))}
             </div>
           ) : null}
-          <ReviseBox busy={busy !== ""} rounds={form.rounds} tone={tone} onRevise={(message) => void revise(message)} />
+          <ReviseBox busy={busy !== "" || narrativeDirty} rounds={form.rounds} tone={tone} onRevise={(message) => void revise(message)} />
           {form.invoiceType === "final" && form.priorInvoices.length > 0 ? (
             <div className="flex flex-col gap-1">
               <p className={desk ? "text-sm font-semibold text-slate-900" : "text-base font-semibold"}>Earlier invoices on this job</p>
@@ -884,7 +916,7 @@ function InvoiceWizardForJob({
               ))}
             </div>
           ) : null}
-          <WizardButton desk={desk} type="button" onClick={generate} disabled={busy !== ""}>
+          <WizardButton desk={desk} type="button" onClick={generate} disabled={busy !== "" || narrativeDirty}>
             Create
           </WizardButton>
         </div>
