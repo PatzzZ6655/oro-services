@@ -1,3 +1,4 @@
+import {normaliseBookTime} from "@/lib/job-status/book-slot";
 /**
  * Target work-case facts; not the legacy adapter and not a persistence API.
  * The instant model is deliberately small. Scope authority, operational
@@ -16,7 +17,7 @@ export type WorkVisit=CaseIdentity&{
  id:string;itemIds:readonly string[];
  status:"needs_booking"|"proposed"|"booked"|"departed"|"on_site"|"complete"|"cancelled"|"no_access";
  access:"unverified"|"verified";accessEvidenceRef?:string;
- revision:number;date?:string;history:readonly {revision:number;status:WorkVisit["status"];date?:string;reason:string}[];
+ revision:number;date?:string;time?:string;appointmentEvidenceRef?:string;history:readonly {revision:number;status:WorkVisit["status"];date?:string;time?:string;appointmentEvidenceRef?:string;reason:string}[];
 };
 export type CaseFacts={identity:CaseIdentity;revision:number;items:readonly WorkItem[];visits:readonly WorkVisit[]};
 export function sameCase(a:CaseIdentity,b:CaseIdentity):boolean {
@@ -32,6 +33,7 @@ export function checkedCase(facts:CaseFacts,scope:CaseIdentity):void {
   if(item.authority==="approved"&&!item.approvalRef?.trim())throw Error("Work approval evidence is missing.");
  }
  for(const v of facts.visits) {
+  if(v.time!==undefined&&normaliseBookTime(v.time)!==v.time)throw Error("Stored visit time is not canonical.");
   if(!idsUnique(v.itemIds)||!v.itemIds.length||v.itemIds.some(id=>!facts.items.some(i=>i.id===id))||!Number.isSafeInteger(v.revision)||v.revision<0)throw Error("Visit work identity is invalid.");
  }
 }
@@ -74,7 +76,7 @@ export function projectWorkCase(facts:CaseFacts,scope:CaseIdentity):WorkCaseView
 /** Typed edits for the isolate only; expected revision, no automatic send. */
 export type VisitChange=
  | {kind:"add";visitId:string;itemIds:readonly string[];additionalReason?:string}
- | {kind:"reschedule";visitId:string;expectedVisitRevision:number;date:string;agreed:boolean;reason:string}
+ | {kind:"reschedule";visitId:string;expectedVisitRevision:number;date:string;time?:string;agreed:boolean;appointmentEvidenceRef?:string;reason:string}
  | {kind:"cancel";visitId:string;expectedVisitRevision:number;reason:string}
  | {kind:"record_access";visitId:string;expectedVisitRevision:number;reason:string;evidenceRef:string};
 export function editVisitFacts(facts:CaseFacts,scope:CaseIdentity,expectedRevision:number,change:VisitChange):CaseFacts {
@@ -89,13 +91,15 @@ export function editVisitFacts(facts:CaseFacts,scope:CaseIdentity,expectedRevisi
  if(!target||target.revision!==change.expectedVisitRevision||terminal.has(target.status)||target.status==="on_site"||target.status==="departed"||!change.reason.trim())throw Error("Review selected visit and current revision.");
  if(change.kind==="reschedule"){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(change.date)||!Number.isFinite(Date.parse(change.date))||new Date(change.date+"T00:00:00Z").toISOString().slice(0,10)!==change.date)throw Error("Valid proposed visit date required.");
+  if(target.time!==undefined&&change.time===undefined||change.time!==undefined&&normaliseBookTime(change.time)!==change.time)throw Error("Valid canonical visit time required.");
+  if(change.appointmentEvidenceRef!==undefined&&(!change.agreed||!change.appointmentEvidenceRef.trim()))throw Error("Appointment confirmation evidence is invalid.");
   if(change.agreed&&target.access!=="verified")throw Error("Verify access before confirming.");
  }
  if(change.kind==="record_access"&&!change.evidenceRef.trim())throw Error("Access confirmation requires evidence.");
  const next:WorkVisit={...target,revision:target.revision+1,
   status:change.kind==="record_access"?target.status:change.kind==="cancel"?"cancelled":change.agreed?"booked":"proposed",
   ...(change.kind==="record_access"?{access:"verified" as const,accessEvidenceRef:change.evidenceRef.trim()}:{}),
-  ...(change.kind==="reschedule"?{date:change.date}:{}),
-  history:[...target.history,{revision:target.revision,status:target.status,date:target.date,reason:change.reason.trim()}]};
+  ...(change.kind==="reschedule"?{date:change.date,time:change.time,appointmentEvidenceRef:change.agreed?change.appointmentEvidenceRef:undefined}:{}),
+  history:[...target.history,{revision:target.revision,status:target.status,date:target.date,time:target.time,appointmentEvidenceRef:target.appointmentEvidenceRef,reason:change.reason.trim()}]};
  return {...facts,revision:facts.revision+1,visits:facts.visits.map(v=>v.id===next.id?next:v)};
 }

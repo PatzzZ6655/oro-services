@@ -4,6 +4,8 @@ import {readFileSync} from "node:fs";
 import {openIsolatedPg} from "./isolated-pg";
 import {createWorkflowFixtureStore} from "./workflow-fixture-store";
 import {executeVisitCommand,type WorkflowActor,type VisitCommand} from "@/lib/platform/workflow/authority";
+import {createWorkflowSchedulePost} from "@/lib/platform/workflow/schedule-http";
+import {signJobsSession,JOBS_COOKIE} from "@/lib/jobs-app/session";
 import type {CaseFacts} from "@/lib/platform/workflow/work-scope";
 test("isolated PG: legacy tables fenced across alias and writer paths, atomic commands, no destructive rollback",async()=>{
  const db=await openIsolatedPg({lifecycle:false,migrations:["058_booking_cards.sql"]});
@@ -53,10 +55,24 @@ test("isolated PG: legacy tables fenced across alias and writer paths, atomic co
   await executeVisitCommand(store,actor,book);
   assert.equal((await db.query("SELECT * FROM workflow_fixture.calendar_intent")).length,1);
   await assert.rejects(executeVisitCommand(store,{...actor,scope:{...scope,legalEntityId:"emporo"}},book),/unavailable|identity/);
+  // Actual HTTP request and signed Jobs session use the same real scoped transaction.
+  process.env.JOBS_SESSION_SECRET="fixture-secret-isolated-only";
+  process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";
+  const cookie=JOBS_COOKIE+"="+await signJobsSession("fixture@example.test");
+  const post=createWorkflowSchedulePost({store,resolveActor:async(email,business,jobId)=>email==="fixture@example.test"&&business==="emoro"&&jobId===id?actor:null});
+  const payload={mode:"workflow",business:"emoro",jobId:id,notify:false,intentId:"new-time",expectedAuthorityRevision:2,expectedCaseRevision:3,change:{kind:"reschedule",visitId:"new-v",expectedVisitRevision:2,date:"2027-01-06",time:"afternoon",agreed:false,reason:"Fixture reschedule"}};
+  const request=(body:unknown)=>new Request("https://fixture.example.test/jobs/api/schedule",{method:"POST",headers:{cookie,origin:"https://fixture.example.test","content-type":"application/json"},body:JSON.stringify(body)});
+  const moved=await post(request(payload));assert.equal(moved.status,200);const response=await moved.json();assert.equal(response.sends,false);
+  assert.deepEqual(await (await post(request(payload))).json(),response);
+  assert.equal((await post(request({...payload,business:"emporo"}))).status,403);
+  const updated=await db.query<{facts:CaseFacts}>("SELECT facts FROM workflow_fixture.case_state WHERE job_id=$1",[id]);
+  assert.equal(updated[0]?.facts.visits[0]?.time,"afternoon");
+  assert.equal(updated[0]?.facts.visits[0]?.status,"proposed");
+  assert.equal((await db.query("SELECT * FROM workflow_fixture.receipt")).length,4);
   await db.query("UPDATE workflow_fixture.case_state SET phase='hold',authority_revision=3 WHERE job_id=$1",[id]);
   await assert.rejects(db.query("UPDATE workflow_fixture.case_state SET phase='legacy',authority_revision=4 WHERE job_id=$1",[id]),/cannot fall back/);
   await assert.rejects(db.query("DELETE FROM platform.job_visits WHERE job_id=$1",[alias]),/fenced/);
   assert.deepEqual(await db.query("SELECT * FROM platform.job_visits WHERE job_id IN ($1,$2) ORDER BY id",[id,alias]),history);
-  assert.equal((await db.query("SELECT * FROM workflow_fixture.receipt")).length,3);
+  assert.equal((await db.query("SELECT * FROM workflow_fixture.receipt")).length,4);
  }finally{await db.close()}
 });

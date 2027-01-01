@@ -28,6 +28,14 @@ export function needsBooking(status: string): boolean {
   return /contacting tenant/i.test(name) || /collect key|key pickup/i.test(name);
 }
 
+/** Unique candidate can be inferred; multiple or a stale explicit identity
+ * require selection. Never silently fall back to the first visit. */
+export function selectUniqueVisit<T extends {id:string}>(visits:readonly T[], requested:string, matches:(stored:string,wanted:string)=>boolean=(a,b)=>a===b):T|undefined {
+  const wanted=requested.trim();
+  const candidates=visits.filter(v=>Boolean(v.id.trim())&&(!wanted||matches(v.id,wanted)));
+  return candidates.length===1&& (wanted||visits.length===1) ? candidates[0] : undefined;
+}
+
 export function bookingActions(hasVisit: boolean): BookingAction[] {
   return hasVisit ? ["change", "add", "cancel"] : ["book"];
 }

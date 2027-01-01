@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import pg from "pg";
+import {randomBytes,createHash} from "node:crypto";
+import {openIsolatedPg,isolatedPgUrl} from "./isolated-pg";
+import {runQueryTransaction,attachPgPoolTransaction} from "@/lib/platform/invoices/query-transaction";
+import type {Query} from "@/lib/jobs/queries";
+import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
+import {executeVisitCommand,type WorkflowActor,type VisitCommand} from "@/lib/platform/workflow/authority";
+import {createWorkflowSchedulePost} from "@/lib/platform/workflow/schedule-http";
+import {JOBS_COOKIE,signJobsSession} from "@/lib/jobs-app/session";
+import {relationalWorkflowProof} from "./workflow-relational-store";
+test("real relational workflow: existing canonical jobs and visits, scoped non-owner writers, historical hold and authenticated appointment",async()=>{
+ const db=await openIsolatedPg({lifecycle:false,migrations:["058_booking_cards.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
+ const suffix=db.schema.slice(3);assert.match(suffix,/^[a-f0-9]{32}$/);
+ const legacy="wf_legacy_"+suffix,writer="wf_writer_"+suffix;
+ const roles:string[]=[];
+ const pools=new Map<string,pg.Pool>();
+ try {
+  // Use the exact registered N2 formal migration in disposable CI only.
+  await db.query("ALTER TABLE platform.jobs ADD COLUMN inactive boolean DEFAULT false");
+  const prior=readFileSync(new URL("../db/migrations/073_a12_workbench_persistence.sql",import.meta.url),"utf8");
+  await db.query("SELECT platform.register_schema_migration('073_a12_workbench_persistence.sql',$1,'fixture','isolated prerequisite metadata')",[createHash("sha256").update(prior).digest("hex")]);
+  await runQueryTransaction(db.query,async q=>{await q("SET LOCAL oro.n2_apply_approved='1'");const sql=readFileSync(new URL("../db/migrations/074_n2_authority_registry.sql",import.meta.url),"utf8");await q(sql);await q("SELECT platform.register_schema_migration('074_n2_authority_registry.sql',$1,'fixture','isolated rehearsal')",[createHash("sha256").update(sql).digest("hex")])});
+
+  const id="a".repeat(32),alias="b".repeat(32),other="c".repeat(32),historical="d".repeat(32);
+  const scope={orgId:"fixture-org",legalEntityId:"emoro",jobId:id};
+  await db.query("INSERT INTO platform.jobs(notion_id,business,title,status,contact_state) VALUES($1,'emoro','Synthetic','New Work Order','has_contact'),($2,'emporo','Unrelated','New Work Order','has_contact'),($3,'emoro','Historical','Complete','has_contact')",[id,other,historical]);
+  await db.query("INSERT INTO platform.job_visits(id,job_id,position,visit_date,visit_time,event_id) VALUES('historical-v',$1,1,'2026-12-01','09:00','historical-event'),('unrelated-v',$2,1,'2027-01-02','10:00','unrelated-event')",[historical,other]);
+  await db.query("INSERT INTO platform.invoices(notion_id,business,invoice_number,job_id,status,paid_date,amount_ex_gst) VALUES('fixture-invoice','emoro','FIXTURE-INV',$1,'Paid','2026-12-02',250)",[id]);
+  await db.query("INSERT INTO platform.quotes(notion_id,business,quote_number,job_id,status,quoted_amount_ex_gst) VALUES('fixture-quote','emoro','FIXTURE-Q',$1,'Accepted',250)",[id]);
+  await db.query("INSERT INTO platform.documents(id,business,parent_kind,parent_id,label,external_id) VALUES('fixture-original','emoro','invoice','fixture-invoice','original PDF','fictional-pdf')"); 
+  const financialBefore=await Promise.all(["invoices","quotes","documents"].map(table=>db.query(`SELECT * FROM platform.${table} ORDER BY 1`)));
+  const n2={jobId:id,business:"emoro" as const,evidenceSha256:"e".repeat(64),approvalRef:"fixture approval",aliases:[alias]};
+  await transitionN2Authority(db.query,{...n2,expectedRevision:0,to:"prepared"});
+  await transitionN2Authority(db.query,{...n2,aliases:[],expectedRevision:1,to:"promoted"});
+  await db.query(readFileSync(new URL("./fixtures/workflow-relational.sql",import.meta.url),"utf8"));
+  await db.query("UPDATE platform.jobs SET wf_org=$2,wf_phase='prepared',wf_authority_revision=1 WHERE notion_id=$1",[id,scope.orgId]);
+  await db.query("UPDATE platform.jobs SET wf_org=$2,wf_phase='prepared',wf_authority_revision=1 WHERE notion_id=$1",[historical,scope.orgId]);
+  await assert.rejects(db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=2 WHERE notion_id=$1",[historical]),/historical visits require explicit classification/);
+  await db.query("UPDATE platform.jobs SET wf_phase='hold',wf_authority_revision=2 WHERE notion_id=$1",[historical]);
+  const historicalBefore=await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[historical]);
+  const unrelatedBefore=await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[other]);
+  await db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=2 WHERE notion_id=$1",[id]);
+  await db.query("INSERT INTO workflow_rel.work_item(org_id,business,job_id,id,description,authority,approval_ref,progress,charging,report_required) VALUES($1,'emoro',$2,'repair','Fictional work','approved','fixture approval','in_progress','no_charge',false)",[scope.orgId,id]);
+  // Cluster-global role names are random per fixture database; always drop after DB cleanup.
+  for(const role of [legacy,writer]){
+   const password=randomBytes(24).toString("hex");
+   await db.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`);
+   roles.push(role);
+   const url=new URL(db.url);url.username=role;url.password=password;
+   const pool=new pg.Pool({connectionString:url.href,max:3});pool.on("error",()=>undefined);pools.set(role,pool);
+  }
+  await db.query("INSERT INTO workflow_rel.writer_acl VALUES($1,$2,'emoro',$3)",[writer,scope.orgId,id]);
+  await db.query(`GRANT USAGE ON SCHEMA platform,workflow_rel TO "${legacy}","${writer}";
+   GRANT SELECT ON workflow_rel.writer_acl,platform.job_source_alias,platform.job_source_authority,platform.job_calendar_historical_holds TO "${legacy}","${writer}";
+   GRANT SELECT ON platform.jobs,platform.job_visits TO "${legacy}";
+   GRANT INSERT(id,job_id,position,visit_date,visit_time,place,event_id), UPDATE(job_id,visit_date,visit_time,event_id), DELETE ON platform.job_visits TO "${legacy}";
+   GRANT UPDATE(status,scheduled_at,completed_at,departed_at,title) ON platform.jobs TO "${legacy}";
+   GRANT SELECT,INSERT,UPDATE,DELETE ON platform.departures,platform.leaves,platform.booking_cards,platform.job_step_log TO "${legacy}";
+   GRANT SELECT(notion_id,business,wf_org,wf_phase,wf_authority_revision,wf_case_revision), UPDATE(wf_case_revision) ON platform.jobs TO "${writer}";
+   GRANT SELECT(id,job_id,position,visit_date,visit_time,wf_org,wf_business,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence),
+     INSERT(id,job_id,position,visit_date,visit_time,wf_org,wf_business,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence),
+     UPDATE(visit_date,visit_time,wf_status,wf_revision,wf_access,wf_access_evidence,wf_appointment_evidence) ON platform.job_visits TO "${writer}";
+   GRANT SELECT ON workflow_rel.work_item,workflow_rel.visit_item,workflow_rel.visit_history,workflow_rel.receipt,workflow_rel.calendar_intent TO "${writer}";
+   GRANT INSERT ON workflow_rel.visit_item,workflow_rel.visit_history,workflow_rel.receipt,workflow_rel.calendar_intent TO "${writer}";
+   ALTER TABLE workflow_rel.writer_acl ENABLE ROW LEVEL SECURITY;
+   CREATE POLICY wf_acl_self ON workflow_rel.writer_acl TO "${legacy}","${writer}" USING(role_name=current_user);
+   ALTER TABLE platform.jobs ENABLE ROW LEVEL SECURITY; ALTER TABLE platform.job_visits ENABLE ROW LEVEL SECURITY;
+   CREATE POLICY wf_legacy_jobs ON platform.jobs TO "${legacy}" USING(true) WITH CHECK(true);
+   CREATE POLICY wf_legacy_visits ON platform.job_visits TO "${legacy}" USING(true) WITH CHECK(true);
+   CREATE POLICY wf_writer_jobs ON platform.jobs TO "${writer}" USING(workflow_rel.writer_allowed(wf_org,business,notion_id)) WITH CHECK(workflow_rel.writer_allowed(wf_org,business,notion_id));
+   CREATE POLICY wf_writer_visit_read ON platform.job_visits FOR SELECT TO "${writer}" USING(workflow_rel.writer_allowed(wf_org,wf_business,job_id) OR (wf_org IS NULL AND EXISTS(SELECT 1 FROM workflow_rel.writer_acl a WHERE a.role_name=current_user AND a.job_id=job_visits.job_id)));
+   CREATE POLICY wf_writer_visit_add ON platform.job_visits FOR INSERT TO "${writer}" WITH CHECK(workflow_rel.writer_allowed(wf_org,wf_business,job_id));
+   CREATE POLICY wf_writer_visit_change ON platform.job_visits FOR UPDATE TO "${writer}" USING(workflow_rel.writer_allowed(wf_org,wf_business,job_id)) WITH CHECK(workflow_rel.writer_allowed(wf_org,wf_business,job_id));`);
+  for(const table of ["job_source_authority","job_source_alias","job_calendar_historical_holds"]){
+   await db.query(`ALTER TABLE platform.${table} ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY wf_n2_legacy ON platform.${table} FOR SELECT TO "${legacy}" USING(true);
+    CREATE POLICY wf_n2_writer ON platform.${table} FOR SELECT TO "${writer}" USING(EXISTS(SELECT 1 FROM workflow_rel.writer_acl a WHERE a.role_name=current_user AND a.job_id=${table}.job_id))`);
+  }
+  for(const table of ["work_item","visit_item","visit_history","receipt","calendar_intent"]){
+   await db.query(`ALTER TABLE workflow_rel.${table} ENABLE ROW LEVEL SECURITY; CREATE POLICY wf_scoped ON workflow_rel.${table} TO "${writer}" USING(workflow_rel.writer_allowed(org_id,business,job_id)) WITH CHECK(workflow_rel.writer_allowed(org_id,business,job_id))`);
+  }
+  const asRole=(role:string,sql:string,params:unknown[]=[])=>pools.get(role)!.query(sql,params).then(r=>r.rows);
+  const writerPool=pools.get(writer)!;
+  const writerQuery:Query=attachPgPoolTransaction(async(sql,params=[]) => (await writerPool.query(sql,params)).rows as never[],writerPool);
+  await assert.rejects(asRole(legacy,"UPDATE platform.jobs SET status='Complete' WHERE notion_id=$1",[id]),/fenced/);
+  
+  await assert.rejects(asRole(legacy,"DELETE FROM platform.job_visits WHERE job_id=$1",[historical]),/fenced/);
+  await assert.rejects(asRole(legacy,"INSERT INTO platform.job_visits(id,job_id,position) VALUES('alias-intrusion',$1,1)",[alias]),/fenced/);
+  await assert.rejects(asRole(legacy,"INSERT INTO platform.departures(job_id,visit_number,departed_at) VALUES($1,1,now())",[alias]),/fenced/);
+  await assert.rejects(asRole(legacy,"TRUNCATE platform.job_visits"),/permission denied/);
+  await assert.rejects(asRole(legacy,"ALTER TABLE platform.job_visits DISABLE TRIGGER ALL"),/must be owner/);
+  await assert.rejects(asRole(legacy,"UPDATE platform.jobs SET wf_phase='legacy' WHERE notion_id=$1",[id]),/permission denied/);
+  await assert.rejects(asRole(legacy,"SET ROLE "+writer),/permission denied/);
+  await asRole(legacy,"UPDATE platform.jobs SET title='Ordinary non-operational edit' WHERE notion_id=$1",[id]);
+  await asRole(legacy,"UPDATE platform.jobs SET status='Quoting' WHERE notion_id=$1",[other]);
+  assert.equal((await asRole(writer,"SELECT notion_id FROM platform.jobs WHERE notion_id=$1",[other])).length,0);
+  await assert.rejects(asRole(writer,"UPDATE platform.jobs SET status='Complete' WHERE notion_id=$1",[id]),/permission denied/);
+  await assert.rejects(asRole(writer,"UPDATE platform.invoices SET status='Draft' WHERE notion_id='fixture-invoice'"),/permission denied/);
+  await assert.rejects(asRole(writer,"INSERT INTO workflow_rel.writer_acl VALUES($1,$2,'emporo',$3)",[writer,scope.orgId,other]),/permission denied/);
+  await assert.rejects(asRole(writer,"INSERT INTO platform.job_visits(id,job_id,position,wf_org,wf_business,wf_status,wf_revision,wf_access) VALUES('orphan-visit',$1,1,$2,'emoro','needs_booking',0,'unverified')",[id,scope.orgId]),/atomic work linkage and receipt/);
+  assert.equal((await db.query("SELECT id FROM platform.job_visits WHERE id='orphan-visit'")).length,0);
+  await assert.rejects(asRole(writer,"UPDATE platform.jobs SET wf_case_revision=1 WHERE notion_id=$1",[id]),/atomic receipt/);
+  const store=relationalWorkflowProof(writerQuery,writer);
+  const actor:WorkflowActor={scope,actorId:"fixture staff",canEditVisit:true};
+  const command=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({intentId,expectedAuthorityRevision:2,expectedCaseRevision,change});
+  const add=command("add",0,{kind:"add",visitId:"fixture-new-visit",itemIds:["repair"]});
+  const pair=await Promise.all([executeVisitCommand(store,actor,add),executeVisitCommand(store,actor,add)]);assert.deepEqual(pair[0],pair[1]);
+  await executeVisitCommand(store,actor,command("access",1,{kind:"record_access",visitId:"fixture-new-visit",expectedVisitRevision:0,reason:"Tenant granted access",evidenceRef:"fixture note"}));
+  const old=await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[id]);
+  const book=command("book",2,{kind:"reschedule",visitId:"fixture-new-visit",expectedVisitRevision:1,date:"2027-01-05",time:"morning",agreed:true,appointmentEvidenceRef:"fixture call",reason:"Confirmed"});
+  await assert.rejects(executeVisitCommand({withLockedCase:(s,fn)=>store.withLockedCase(s,async tx=>{await fn(tx);throw Error("forced rollback")})},actor,book),/forced rollback/);
+  assert.deepEqual(await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[id]),old);
+  assert.equal((await db.query("SELECT * FROM workflow_rel.calendar_intent")).length,0);
+  process.env.JOBS_SESSION_SECRET="isolated-fixture-secret";process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";
+  const cookie=JOBS_COOKIE+"="+await signJobsSession("fixture@example.test");
+  const post=createWorkflowSchedulePost({store,resolveActor:async(email,business,jobId)=>email==="fixture@example.test"&&business==="emoro"&&jobId===id?actor:null});
+  const payload={mode:"workflow",business:"emoro",jobId:id,notify:false,...book};
+  const req=(b:unknown)=>new Request("https://fixture.example.test/jobs/api/schedule",{method:"POST",headers:{cookie,origin:"https://fixture.example.test","content-type":"application/json"},body:JSON.stringify(b)});
+  const response=await post(req(payload));assert.equal(response.status,200);assert.equal((await response.json()).sends,false);
+  assert.equal((await post(req(payload))).status,200);
+  assert.equal((await post(req({...payload,business:"emporo"}))).status,403);
+  await executeVisitCommand(store,actor,command("move",3,{kind:"reschedule",visitId:"fixture-new-visit",expectedVisitRevision:2,date:"2027-01-06",time:"14:30",agreed:false,reason:"New time proposed"}));
+  await executeVisitCommand(store,actor,command("cancel",4,{kind:"cancel",visitId:"fixture-new-visit",expectedVisitRevision:3,reason:"Cancelled"}));
+  const current=await db.query<{wf_status:string;visit_time:string;wf_revision:number}>("SELECT wf_status,visit_time,wf_revision FROM platform.job_visits WHERE id='fixture-new-visit'");
+  assert.deepEqual(current,[{wf_status:"cancelled",visit_time:"14:30",wf_revision:4}]);
+  const history=await db.query<{time:string|null;appointment_evidence:string|null}>("SELECT time,appointment_evidence FROM workflow_rel.visit_history WHERE visit_id='fixture-new-visit' ORDER BY revision");
+  assert.deepEqual(history.map(h=>h.time),[null,null,"morning","14:30"]);
+  assert.equal(history[2]?.appointment_evidence,"fixture call");
+  assert.equal((await db.query("SELECT * FROM workflow_rel.receipt")).length,5);
+  await assert.rejects(asRole(writer,"UPDATE workflow_rel.visit_history SET reason='rewrite'"),/permission denied/);
+  await assert.rejects(asRole(legacy,"DELETE FROM platform.job_visits WHERE job_id=$1",[id]),/fenced/);
+  await db.query("UPDATE platform.jobs SET wf_phase='hold',wf_authority_revision=3 WHERE notion_id=$1",[id]);
+  await assert.rejects(db.query("UPDATE platform.jobs SET wf_phase='legacy',wf_authority_revision=4 WHERE notion_id=$1",[id]),/invalid authority transition|wf_job_admission/);
+  await assert.rejects(executeVisitCommand(store,actor,command("reuse",5,{kind:"add",visitId:"another",itemIds:["repair"]})),/not admitted/);
+  assert.deepEqual(await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[historical]),historicalBefore);
+  assert.deepEqual(await db.query("SELECT * FROM platform.job_visits WHERE job_id=$1",[other]),unrelatedBefore);
+  assert.deepEqual(await Promise.all(["invoices","quotes","documents"].map(table=>db.query(`SELECT * FROM platform.${table} ORDER BY 1`))),financialBefore);
+ }finally{
+  for(const pool of pools.values())await pool.end().catch(()=>undefined);
+  await db.close();
+  const cleanup=new pg.Client({connectionString:isolatedPgUrl()});
+  try {await cleanup.connect();for(const role of roles)await cleanup.query(`DROP ROLE IF EXISTS "${role}"`)}finally{await cleanup.end()}
+ }
+});

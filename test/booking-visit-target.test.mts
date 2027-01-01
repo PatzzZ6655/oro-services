@@ -316,6 +316,18 @@ test("a legacy single visit without a per-visit event id still updates the job e
   });
 });
 
+test("multiple visits without an explicit identity never change or cancel the first visit",async()=>{
+ const db=memory({visits:[visit(`${jobId}-visit-1`,"2026-12-08","09:00","evt-1",1),visit(`${jobId}-visit-2`,"2026-12-08","11:00","evt-2",2)],eventId:"evt-1"});
+ const cal=calendar({events:[]});
+ await withCalendar(cal.fetchImpl,async()=>{
+  for(const action of ["change","cancel"] as const){
+   const saved=await applyBooking(booking(db.query,{action,time:"15:00",visitId:""}));
+   assert.equal(saved.ok,false);assert.match(saved.message,/Choose a visit/);
+  }
+  assert.equal(cal.patches.length,0);
+  assert.equal(db.state.visits.length,2);assert.equal(db.state.visits[0]?.visit_time,"09:00");
+ });
+});
 test("an unknown visit id does not change the first visit", async () => {
   const db = memory({
     visits: [

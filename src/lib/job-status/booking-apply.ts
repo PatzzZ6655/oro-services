@@ -1,7 +1,7 @@
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import { openN2Runtime,assertN2CalendarJob } from "@/lib/platform/cutover/n2-runtime";
 import { bookingConfirmAllowed } from "@/lib/job-status/book-slot";
-import { bookingMail, bookingTargetStatus, replyTargetStatus, type BookingAction } from "@/lib/job-status/booking-plan";
+import { bookingMail, bookingTargetStatus, replyTargetStatus, selectUniqueVisit, type BookingAction } from "@/lib/job-status/booking-plan";
 import { insertChase, nextStepView, type ChaseContact } from "@/lib/job-status/chase";
 import { shadowVisitPlan } from "@/lib/job-status/keys";
 import { makeCalendarDescription, saveCalendarNotion } from "@/lib/platform/calendar/notion";
@@ -62,8 +62,7 @@ function visitIdMatches(jobId: string, storedId: string, wanted: string): boolea
 
 function findVisit<T extends { id: string }>(jobId: string, visits: readonly T[], visitId: string | undefined): T | undefined {
   const wanted = visitId?.trim() ?? "";
-  if (!wanted) return visits[0];
-  return visits.find((visit) => visitIdMatches(jobId, visit.id, wanted));
+  return selectUniqueVisit(visits,wanted,(stored,want)=>visitIdMatches(jobId,stored,want));
 }
 
 function siblingEventIds(visits: readonly { id: string; eventId: string }[], exceptId: string, jobEvent: string, firstId: string): string {
@@ -246,7 +245,7 @@ async function syncRealJobCalendar(input: BookingWrite, phone: string): Promise<
       [jobId],
     );
     const stored = input.action === "add" ? undefined : findVisit(jobId, visitRows, input.visitId);
-    if (input.action !== "add" && (input.visitId ?? "").trim() && visitRows.length > 0 && !stored) {
+    if (input.action !== "add" && visitRows.length > 0 && !stored) {
       return { ok: false, ...quiet, message: "Choose a visit. Nothing was saved." };
     }
     const visitEvent = realCalendarEventId(stored?.event_id ?? "");
@@ -489,7 +488,7 @@ async function writeBooking(input: BookingWrite, markCalendar: (updated: boolean
     return { ok: false, message: "Enter the neighbour email.", mailed: false, stamp: "", status: "" };
   }
   const wantedVisit = input.action === "add" ? "" : (input.visitId ?? "").trim();
-  if (wantedVisit && visits.length > 0 && !findVisit(jobId, visits, wantedVisit)) {
+  if (input.action !== "add" && visits.length > 0 && !findVisit(jobId, visits, wantedVisit)) {
     return { ok: false, message: "Choose a visit. Nothing was saved.", mailed: false, stamp: "", status: "" };
   }
   const target = input.action === "add" ? undefined : findVisit(jobId, visits, wantedVisit);
