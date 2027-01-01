@@ -1,23 +1,15 @@
 import { jobsJson, requireJobsUser } from "@/lib/jobs-app/guard";
-import { handleInvoiceEditorPost, invoiceEditorBootstrap } from "@/lib/platform/invoices/editor/handle";
 
 export const maxDuration = 30;
 
+/** No old catalogue pricing is served to staff after retirement. The pure preview helpers remain for isolated historical regression tests. */
 export async function GET(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
-  return jobsJson(invoiceEditorBootstrap());
+  return jobsJson({ok:false,message:"This standalone example editor has been retired. Open the work order to use the current Tax Invoice workspace."},410);
 }
-
 export async function POST(request: Request) {
   const denied = await requireJobsUser(request);
   if (denied) return denied;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jobsJson({ ok: false, error: "bad_request", message: "That request was not valid." }, 400);
-  }
-  const result = await handleInvoiceEditorPost(body);
-  return jobsJson(result.body, result.status);
+  return jobsJson({ok:false,message:"This standalone example editor has been retired. Open the work order to use the current Tax Invoice workspace."},410);
 }

@@ -69,8 +69,10 @@ test("tracker cards use company and status colours, short maps addresses, and pi
   assert.match(emoro.mapsHref, /google.com\/maps/);
   assert.equal(emoro.urgent, true);
   assert.equal(isUrgentJob({ priority: "Urgent safety", status: "In Progress" }), true);
-  assert.equal(emoro.invoiceHref, "/jobs/invoices/editor");
-  assert.equal(emoro.reportHref, "/jobs/reports/plumbing");
+  assert.equal(emoro.invoiceHref, "/jobs/job/e1?business=emoro&from=workbench&invoice=1");
+  assert.equal(emoro.reportHref, "/jobs/reports/plumbing?business=emoro&jobId=e1");
+  assert.equal(contacting.invoiceHref, "/jobs/job/p1?business=emporo&from=workbench&invoice=1");
+  assert.equal(contacting.reportHref, "/jobs/reports/plumbing?business=emporo&jobId=p1");
   assert.match(emoro.lastUpdatedLabel, /AEDT|AEST/);
 
   const sorted = sortTrackerCards([quoting, contacting, emoro]);

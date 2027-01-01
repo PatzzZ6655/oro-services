@@ -57,7 +57,7 @@ test("job workspace keeps existing operations and guards in three responsive pan
 });
 test("shared daily navigation preserves every original destination while grouping specialist and document tools", () => {
   const source=readFileSync(new URL("../src/components/jobs/desk-nav.tsx",import.meta.url),"utf8");
-  for(const href of ["/jobs","/jobs/list","/jobs/workbench","/jobs/sweep","/jobs/quotes","/jobs/invoices","/jobs/invoices/editor","/jobs/reports/plumbing","/jobs/calendar","/jobs/library"]) assert.ok(source.includes(`href: "${href}"`),href);
+  for(const href of ["/jobs","/jobs/list","/jobs/workbench","/jobs/sweep","/jobs/quotes","/jobs/invoices","/jobs/reports/plumbing","/jobs/calendar","/jobs/library"]) assert.ok(source.includes(`href: "${href}"`),href);
   assert.match(source,/group: "documents"/);
   assert.match(source,/group: "more"/);
   const home=readFileSync(new URL("../src/components/jobs/home-screen.tsx",import.meta.url),"utf8");
