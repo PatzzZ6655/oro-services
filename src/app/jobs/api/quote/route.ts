@@ -501,13 +501,15 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteList") {
+    const strict=neonOnlyOn();
     try {
       const pages = await findJobQuotes(business, jobId, fetch);
-      const formalArchives = await listFormalArchives(business,jobId).catch(()=>[]);
+      const formalArchives = await listFormalArchives(business,jobId).catch(error=>{if(strict)throw error;return []});
       const opened = await openBillingQuery();
-      const simple = opened ? await listSimpleQuotes(opened.query, jobId).catch(() => []) : [];
-      const links = opened ? await listQuoteShadowLinks(opened.query, jobId).catch(() => []) : [];
-      const flourishQuotes = opened ? await listFlourishQuotes(opened.query, jobId) : [];
+      if(strict&&!opened)throw Error("Owned quote database unavailable");
+      const simple = opened ? await listSimpleQuotes(opened.query, jobId,business).catch(error=>{if(strict)throw error;return []}) : [];
+      const links = opened ? await listQuoteShadowLinks(opened.query, jobId,business).catch(error=>{if(strict)throw error;return []}) : [];
+      const flourishQuotes = opened ? await listFlourishQuotes(opened.query, jobId,business,strict) : [];
       const linkFor = (quoteId: string) => links.find((link) => link.number === quoteId.trim());
       const driveToken = await driveFullAccessToken(fetch).catch(() => null);
       const flourishListed = await Promise.all(flourishQuotes.map(async (quote) => ({
@@ -609,6 +611,7 @@ export async function POST(request: Request) {
         aftercareRun: business === "emoro" && aftercareRunOpen(process.env, isDepartStyleTestJob({ title, address, phones })),
       });
     } catch {
+      if(strict)return jobsJson({ok:false,mode:"quoteList",message:"Quotation history could not be verified. No document was created or changed."},503);
       return jobsJson({ ok: true, mode: "quoteList", quotes: [], sent: false, driveConnected: await driveIsConnected().catch(() => false), decision: false, variation: false });
     }
   }

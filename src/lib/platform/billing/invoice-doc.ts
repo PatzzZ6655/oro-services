@@ -149,6 +149,8 @@ export type ListedInvoice = {
   invoiceType: string;
   pdfId: string;
   reminderSentAt: string;
+  documentStatus?: string;
+  status?: string;
 };
 
 function textOf(value: unknown): string {
@@ -156,8 +158,8 @@ function textOf(value: unknown): string {
 }
 
 export async function listJobInvoices(query: Query, jobId: string, business?: BillingBusiness): Promise<ListedInvoice[]> {
-  const rows = await query<{ id: string; number: string | null; note: string | null; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; any_sent?: unknown; emailed?: unknown; sent_at?: string | Date | null; emailed_at?: string | Date | null }>(
-    `SELECT id::text AS id, number, note, sections, due_date::text AS due_date, issue_date::text AS issue_date,
+  const rows = await query<{ id: string; number: string | null; note: string | null; status?: string; sections: unknown; due_date: string | Date | null; issue_date: string | Date | null; any_sent?: unknown; emailed?: unknown; sent_at?: string | Date | null; emailed_at?: string | Date | null }>(
+    `SELECT id::text AS id, number, note, status, sections, due_date::text AS due_date, issue_date::text AS issue_date,
       ${sentFlagsSql("platform.billing_docs.id")}
      FROM platform.billing_docs WHERE replace(job_id, '-', '') = replace($1, '-', '') AND kind = 'invoice'${business ? ' AND business = $2' : ''} ORDER BY created_at DESC`,
     business ? [jobId,business] : [jobId],
@@ -187,6 +189,7 @@ export async function listJobInvoices(query: Query, jobId: string, business?: Bi
       invoiceType: textOf(sections.invoiceType),
       pdfId: textOf(sections.pdfId),
       reminderSentAt: textOf(sections.reminderSentAt),
+      documentStatus: textOf(row.status),
     };
   });
 }
