@@ -30,3 +30,13 @@ export function buildVersionedPriceListView(versions:readonly ServiceVersion[],o
    {heading:"GST",body:"Listed customer rates include GST where applicable; any GST-free amounts are identified. Materials and any additional charges are confirmed in the quotation or invoice."},
  ]};
 }
+
+
+/** Private draft projection for signed-in staff only. Never used by a public
+ * price-list route and never persists or changes publication eligibility. */
+export function buildDraftPriceListPreview(versions:readonly ServiceVersion[],orgId:string,asOf:string):PriceListView{
+ const current=catalogueAsOf(versions,orgId,asOf);
+ const draft=current.filter(row=>row.rate.kind!=="quote_required").map(row=>({...row,public:true}));
+ const view=buildVersionedPriceListView(draft,orgId,asOf);
+ return {...view,title:"Draft Price List — Internal Preview",termsNote:"Unpublished internal preview. Not approved for distribution."};
+}
