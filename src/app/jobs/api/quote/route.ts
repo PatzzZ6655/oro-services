@@ -1,3 +1,4 @@
+import { createReviewedCatalogueQuote } from "@/lib/platform/service-catalogue/catalogue-quote-create";
 import { neonOnlyOn } from "@/lib/platform/cutover/flags";
 import {openN2FinancialScope,readN2QuoteList} from "@/lib/platform/cutover/n2-financial-view";
 import {formalMutationGuardOn,frozenFormalMutationBlocked,frozenQuoteUpdateMessage} from "@/lib/platform/quotes/online/formal-pdf/mutation-guard";
@@ -34,6 +35,7 @@ import {
 import { platformWordingLibrary } from "@/lib/jobs-app/wording-library";
 import { isBusiness } from "@/lib/jobs-app/types";
 import { cleanJobId } from "@/lib/jobs-app/webhooks";
+import { catalogueDocumentsLiveOn,assertLegacyCatalogueClear,reserveLegacyWithCatalogueGuard } from "@/lib/platform/service-catalogue/live-admission";
 import { claimRealQuoteNumber } from "@/lib/platform/billing/quote-number";
 import { scheduleBillingTee } from "@/lib/platform/billing/schedule";
 import { assertShadowBranch, productionBranchId } from "@/lib/platform/automations/types";
@@ -227,6 +229,13 @@ export async function POST(request: Request) {
   const shadowJob = { title, address, phone: typeof input.phone === "string" ? input.phone : "" };
   const phones = Array.isArray(input.phones) ? input.phones.filter((item): item is string => typeof item === "string") : [];
 
+  // A reviewed catalogue quote uses only its verified original and A11 pair.
+  // Do not permit legacy replace/send or manual decisions to bypass the proof.
+  if(["quoteRefresh","quoteDocRefresh","quoteSend","quoteDecision","quoteVariation"].includes(String(input.mode))){
+    const opened=await openBillingQuery();
+    if(!opened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,message:"Quotation authority unavailable. Nothing changed."},503);
+    if(opened){try{await assertLegacyCatalogueClear(opened.query,jobId);}catch{return jobsJson({ok:false,message:"This job has a reviewed financial document. Use its verified original PDF and formal pair; nothing changed or was sent."},409);}}
+  }
   if (input.mode === "quoteDecision") {
     if (!quoteDecisionEnabled()) {
       return jobsJson({ ok: false, error: "disabled", message: "Quote approve is off. Nothing was moved.", changed: false, sent: false }, 403);
@@ -808,6 +817,12 @@ export async function POST(request: Request) {
     if (!billingShadowEnabled() || !isBillingTestJob(shadowJob)) {
       return jobsJson({ ok: false, mode: "quoteSimple", sent: false, message: "An email quote record is only saved for a TEST job. Nothing was sent." }, 403);
     }
+    // TEST-only admission is evaluated before catalogue authority; this
+    // preserves the existing disabled/real-job contract without permitting
+    // a reviewed job to bypass its frozen financial document.
+    const catalogueOpened=await openBillingQuery();
+    if(!catalogueOpened&&catalogueDocumentsLiveOn())return jobsJson({ok:false,message:"Quotation authority unavailable. Nothing changed."},503);
+    if(catalogueOpened){try{await assertLegacyCatalogueClear(catalogueOpened.query,jobId);}catch{return jobsJson({ok:false,message:"This job has a reviewed financial document. Nothing changed or was sent."},409);}}
     const written = simpleQuoteEmail({
       company: business,
       address,
@@ -845,7 +860,16 @@ export async function POST(request: Request) {
   }
 
   if (input.mode === "quoteCreate") {
-    if(input.cataloguePricing!==undefined)return jobsJson({ok:false,message:"Reviewed service-library prices cannot yet be issued through this route. No number was reserved or document copied."},409);
+    if(input.cataloguePricing!==undefined){
+      if(!catalogueDocumentsLiveOn()||!quoteCreateEnabled())return jobsJson({ok:false,message:"Reviewed formal quotation creation is disabled. Nothing was reserved or copied."},409);
+      const result=await createReviewedCatalogueQuote({business,jobId,quotePricing:pricing,pricing:input.cataloguePricing,scope:typeof input.catalogueScope==="string"?input.catalogueScope:"",fetchImpl:fetch});
+      return jobsJson(result.body,result.status);
+    }
+    if(catalogueDocumentsLiveOn()){
+      const existing=await openBillingQuery();
+      if(!existing)return jobsJson({ok:false,message:"Financial draft authority unavailable. Nothing was copied."},503);
+      try{await assertLegacyCatalogueClear(existing.query,jobId);}catch{return jobsJson({ok:false,message:"Existing catalogue draft requires review. Nothing was copied."},409);}
+    }
     if (!quoteCreateEnabled()) {
       return jobsJson({ ok: false, error: "disabled", message: "Create is switched off. The quote draft stays on this screen." }, 503);
     }
@@ -936,12 +960,9 @@ export async function POST(request: Request) {
         } catch {
           return jobsJson({ ok: false, mode: "quoteCreate", message: quoteScanFailure }, 503);
         }
-        realNext = (await claimRealQuoteNumber({
-          query: openedForNumber.query,
-          business,
-          jobId,
-          externalHighest: highestQuoteSequence(business, [...notionIds, ...driveNames]),
-        })) ?? "";
+        realNext = (await reserveLegacyWithCatalogueGuard(openedForNumber.query,jobId,q=>claimRealQuoteNumber({
+          query:q, business, jobId, externalHighest:highestQuoteSequence(business,[...notionIds,...driveNames]),
+        })).catch(()=>null)) ?? "";
         if (!realNext) return jobsJson({ ok: false, mode: "quoteCreate", message: "The quote number could not be reserved. Nothing was copied." }, 503);
       }
       if (choice.action === "fill" || choice.action === "reuse") {

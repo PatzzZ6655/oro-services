@@ -106,7 +106,15 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
   const decided = view.state === "accepted" || view.state === "declined";
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg bg-white px-5 py-8 text-slate-900">
+    <main className="mx-auto min-h-dvh max-w-4xl bg-white px-5 py-8 text-slate-900 sm:px-10 md:py-12 print:py-0">
+      <div className="sticky top-0 z-10 -mx-5 mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-5 py-3 backdrop-blur sm:-mx-10 sm:px-10 print:hidden">
+        <span className="text-sm font-semibold truncate">{view.snapshot.quoteNumber || "Quotation"}</span>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={()=>window.print()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Print</button>
+          {view.snapshot.formalPdf?<a className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white" href={`/api/q/${encodeURIComponent(token)}/pdf`} download>Download PDF</a>:null}
+          {!decided&&QUOTE_PUBLIC_DECISION_ENABLED?<a href="#quote-decision" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Accept or decline</a>:null}
+        </div>
+      </div>
       <div className={`h-1.5 w-16 rounded-full ${bar}`} />
       <p className="mt-5 text-sm font-semibold tracking-wide text-slate-500">ORO Services</p>
       <h1 className={`mt-2 text-2xl font-semibold ${accent}`}>{view.snapshot.tradingName}</h1>
@@ -119,6 +127,7 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
         <p className="mt-1 text-lg font-semibold">{view.snapshot.quoteNumber || "Quotation"}</p>
         {view.snapshot.customerName ? <p className="mt-2 text-sm">{view.snapshot.customerName}</p> : null}
         {view.snapshot.address ? <p className="text-sm text-slate-600">{view.snapshot.address}</p> : null}
+        {view.snapshot.formalDetails?.issueDate?<p className="mt-2 text-sm text-slate-600">Issued {formatExpiry(view.snapshot.formalDetails.issueDate)}</p>:null}
         <p className="mt-2 text-sm text-slate-600">Valid until {view.snapshot.formalPdf?new Date(Date.parse(view.snapshot.expiresAt)-1).toLocaleDateString("en-AU",{timeZone:"Australia/Melbourne",day:"numeric",month:"long",year:"numeric"}):formatExpiry(view.snapshot.expiresAt)}</p>
       </section>
 
@@ -127,12 +136,13 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
         <p className="mt-2 text-sm text-slate-600">The PDF is the complete quotation. The summary below does not replace its conditions.</p>
       </section>:null}
       <section className="mt-6">
-        <h2 className="text-base font-semibold">Scope of work</h2>
+        <h2 className="text-base font-semibold">{view.snapshot.formalDetails?"Service overview":"Scope of work"}</h2>
         <div className="mt-2 space-y-1 text-sm leading-6 text-slate-700">
-          {view.scopeLines.length === 0 ? <p>Scope as listed on this quotation.</p> : view.scopeLines.map((line) => <p key={line}>{line}</p>)}
+          {view.scopeLines.length === 0 ? <p>Scope as listed on this quotation.</p> : view.scopeLines.map((line,i) => <p className="whitespace-pre-line" key={i}>{line}</p>)}
         </div>
       </section>
 
+      {view.snapshot.formalDetails?.sections.filter(section=>["Scope of works","Inclusions","Exclusions"].includes(section.heading)).map(section=><section key={section.heading} className="mt-6 border-t border-slate-200 pt-5"><h2 className="text-base font-semibold">{section.heading}</h2><div className="mt-2 whitespace-pre-line text-sm leading-6 text-slate-700">{section.text}</div></section>)}
       <section className="mt-6">
         <h2 className="text-base font-semibold">Pricing</h2>
         <ul className="mt-3 divide-y divide-slate-200 rounded-2xl border border-slate-200">
@@ -152,6 +162,7 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
         ) : null}
       </section>
 
+      {view.snapshot.formalDetails?.sections.filter(section=>!["Scope of works","Inclusions","Exclusions"].includes(section.heading)).map(section=><section key={section.heading} className="mt-6 border-t border-slate-200 pt-5"><h2 className="text-base font-semibold">{section.heading}</h2><div className="mt-2 whitespace-pre-line text-sm leading-6 text-slate-700">{section.text}</div></section>)}
       <section className="mt-6">
         <h2 className="text-base font-semibold">Terms</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">{view.snapshot.termsSummary}</p>
@@ -173,7 +184,7 @@ export function OnlineQuotePage({ token, initial }: { token: string; initial: Qu
           <p className="mt-2 text-sm text-slate-600">Please reply to your quotation email with your approval or purchase order. Online acceptance is not available yet.</p>
         </section>
       ) : (
-        <section className="mt-8 rounded-2xl border border-slate-200 p-4">
+        <section id="quote-decision" className="mt-8 scroll-mt-24 rounded-2xl border border-slate-200 p-4 print:hidden">
           <h2 className="text-base font-semibold">Accept and sign off</h2>
           <p className="mt-2 text-sm text-slate-600">{view.snapshot.formalPdf?"Review the formal PDF before signing. Confirm with a verification code sent to the quotation email.":"Confirm with a verification code sent to the quotation email."}</p>
           {step === "details" ? (

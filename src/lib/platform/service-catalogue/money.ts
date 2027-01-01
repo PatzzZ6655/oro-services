@@ -100,3 +100,10 @@ export function formatMinutesLabel(minutes: number): string {
   if (minutes % 60 === 0) return `${minutes / 60}-hr`;
   return `${minutes} mins`;
 }
+
+/** Preserve a GST-inclusive advertised price exactly; round the GST component, not the gross price. */
+export function splitInclusiveGst(incGstCents: number, gstApplicable = true) {
+  assertCents(incGstCents, "inclusive amount");
+  const gstCents=gstApplicable?Math.sign(incGstCents)*Math.round(Math.abs(incGstCents)/11):0;
+  return {amountIncGstCents:incGstCents,gstCents,amountExGstCents:incGstCents-gstCents};
+}

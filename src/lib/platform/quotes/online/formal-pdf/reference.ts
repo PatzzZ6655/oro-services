@@ -1,3 +1,5 @@
+import {readStoredCatalogueDraft} from "@/lib/platform/service-catalogue/stored-document";
+import {catalogueDocumentsLiveOn} from "@/lib/platform/service-catalogue/live-admission";
 import type {Business} from "@/lib/jobs-app/types";
 import {dollarsToCents} from "@/lib/platform/service-catalogue/money";
 import type {Query} from "@/lib/jobs/queries";
@@ -18,6 +20,13 @@ export async function formalReferenceExists(query:Query,ref:FormalQuoteRef,locke
   `+(locked?"FOR UPDATE OF q FOR SHARE OF d,j":""),[ref.business,ref.jobId,ref.quoteId]);
  if(rows.length!==1||rows[0]?.external_id!==ref.docId)return false;
  if(ref.expectedExCents!==undefined){try{if(rows[0].quoted_amount_ex_gst===null||dollarsToCents(String(rows[0].quoted_amount_ex_gst))!==ref.expectedExCents)return false}catch{return false}}
+ const catalogue=await readStoredCatalogueDraft(query,{business:ref.business,jobId:ref.jobId,number:ref.quoteId,docId:ref.docId,kind:"quote"});
+ if(catalogue){
+   if(!catalogueDocumentsLiveOn()||!catalogue.quoteSource)return false;
+   if(locked&&(ref.sourceSha256!==catalogue.quoteSource.sourceSha256||ref.sourceRevision!==catalogue.quoteSource.sourceRevision||ref.expectedExCents!==catalogue.snapshot.subtotalExGstCents))return false;
+   const recipients=await query<{email:string|null}>(`SELECT c.email FROM platform.jobs j JOIN platform.contacts c ON c.notion_id=j.customer_id WHERE j.business=$1 AND lower(replace(j.notion_id,'-',''))=lower(replace($2,'-',''))`,[ref.business,ref.jobId]);
+   if(recipients.length!==1||recipients[0]?.email?.trim().toLowerCase()!==ref.recipientEmail.trim().toLowerCase())return false;
+ }
  if(locked){
    const links=await query<{status:string}>(`SELECT status FROM platform.quote_links WHERE org_id='oro' AND business=$1 AND quote_id=$2`,[ref.business,ref.quoteId]);
    if(links.some(row=>["draft","published","accepted"].includes(row.status)))return false;

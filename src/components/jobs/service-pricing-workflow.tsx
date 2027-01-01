@@ -9,8 +9,9 @@ import type { PriceDocumentIdentity } from "@/lib/platform/service-catalogue/lib
 
 /** Both editors reuse this same review flow. Isolated display only until the
  * formal document writer and production library migration are approved. */
-export function ServicePricingWorkflow({business,jobId,documentKind}:{business:Business;jobId:string;documentKind:"general_invoice"|"quote"}){
- const enabled=process.env.NEXT_PUBLIC_ORO_SERVICE_LIBRARY_ISOLATED==="1";
+export function ServicePricingWorkflow({business,jobId,documentKind,onVerified,onInvalidate}:{business:Business;jobId:string;documentKind:"general_invoice"|"quote";onVerified?:(review:{selection:PriceSelection;reviewHash:string})=>void;onInvalidate?:()=>void}){
+ const live=process.env.NEXT_PUBLIC_ORO_SERVICE_LIBRARY_LIVE==="1";
+ const enabled=live||process.env.NEXT_PUBLIC_ORO_SERVICE_LIBRARY_ISOLATED==="1";
  const [context,setContext]=useState<{identity:PriceDocumentIdentity;versions:ServiceVersion[]}|null>(null);
  const [selection,setSelection]=useState<PriceSelection|null>(null);
  const [review,setReview]=useState<{snapshot:PriceSnapshot;reviewHash:string}|null>(null);
@@ -28,17 +29,17 @@ export function ServicePricingWorkflow({business,jobId,documentKind}:{business:B
  if(!enabled)return null;
  if(!context||!selection)return <p role="status" className="text-sm text-slate-600">{error||"Loading the service library…"}</p>;
  async function requestReview(next:PriceSelection){
-   const request=++generation.current;setBusy(true);setReview(null);setError("");
+   const request=++generation.current;setBusy(true);setReview(null);setError("");onInvalidate?.();
    try{
      const result=await postJobs<{snapshot:PriceSnapshot;reviewHash:string}>("/jobs/api/service-library",{action:"review",business,jobId,documentKind,selection:next});
-     if(request===generation.current)setReview(result);
+     if(request===generation.current){setReview(result);if(live)onVerified?.({selection:result.snapshot.selection,reviewHash:result.reviewHash});}
    }catch{if(request===generation.current)setError("Price review failed. No document amount was changed.");}
    finally{if(request===generation.current)setBusy(false);}
  }
  return <div className="space-y-2">
   <a href="/jobs/service-library" target="_blank" rel="noopener noreferrer" className="text-sm underline">Open internal service library</a>
-  <ServicePricingPanel versions={context.versions} selection={selection} onChange={next=>{generation.current++;setSelection(next);setReview(null);setBusy(false);setError("");}} onReview={requestReview} busy={busy} reviewed={review?.snapshot}/>
+  <ServicePricingPanel versions={context.versions} selection={selection} onChange={next=>{generation.current++;setSelection(next);setReview(null);setBusy(false);setError("");onInvalidate?.();}} onReview={requestReview} busy={busy} reviewed={review?.snapshot}/>
   {error?<p role="alert" className="text-sm text-red-700">{error}</p>:null}
-  {review?<p role="status" className="text-sm text-slate-700">Server calculation verified. This isolated preview does not create or change a formal document.</p>:null}
+  {review?<p role="status" className="text-sm text-slate-700">{live?"Server calculation verified. Create the separately reviewed draft when ready.":"Server calculation verified. This preview does not create or change a formal document."}</p>:null}
  </div>;
 }

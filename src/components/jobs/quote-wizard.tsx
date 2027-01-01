@@ -1,5 +1,6 @@
 "use client";
 
+import { FenceInvoicePreview } from "./fence-invoice-preview";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
@@ -8,6 +9,7 @@ import { ReviseBox } from "@/components/jobs/revise-box";
 import { EmailHtmlPreview } from "@/components/jobs/email-preview";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
+import {ReportDocumentImport} from "./report-document-import";
 import { ServicePricingWorkflow } from "@/components/jobs/service-pricing-workflow";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import { Alert, JobsButton, JobsLink, Screen, Spinner, fieldClass } from "@/components/jobs/ui";
@@ -19,6 +21,7 @@ import { quotePdfHref, quoteUpdateShouldSend, quoteUpdateTap } from "@/lib/platf
 import { amountsReady, notesWithPrice, showsQuotePdfCheck, type QuoteLine } from "@/lib/platform/billing/quote-flow";
 import { manualFormalQuoteFields, quoteDescriptionFromDraft } from "@/lib/jobs-app/quote-draft-text";
 import { actionHint } from "@/lib/job-action-hints";
+import type {PriceSelection} from "@/lib/platform/service-catalogue/library";
 import type { Business } from "@/lib/jobs-app/types";
 
 type Kind = "rough" | "inspection";
@@ -50,9 +53,12 @@ function openQuotePdf(base64: string, name: string) {
 export function QuoteWizard({ business, jobId, title, address, customer, initialNotes = "", photos = "", pmText = "", jobContext = "", createEnabled = false, formalPairEnabled=false }: { business: Business; jobId: string; title: string; address: string; customer: string; initialNotes?: string; photos?: "" | "before"; pmText?: string; jobContext?: string; createEnabled?: boolean; formalPairEnabled?:boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("rough");
+  const [fencePreview,setFencePreview]=useState(false);
   const [pricing, setPricing] = useState<Pricing>("one");
   const [brief, setBrief] = useState(initialNotes);
   const [description, setDescription] = useState("");
+  const [catalogueReview,setCatalogueReview]=useState<{selection:PriceSelection;reviewHash:string}|null>(null);
+  const [catalogueDraft,setCatalogueDraft]=useState(false);
   const [sections, setSections] = useState<QuoteSections>(empty);
   const [step, setStep] = useState<"ask" | "edit" | "choose" | "review" | "ready">("ask");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -126,6 +132,15 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
     } finally {
       setBusy("");
     }
+  }
+
+  async function createFormalFromCatalogue(){
+    if(!catalogueReview||!description.trim()||pricing!=="one"||!createEnabled)return;
+    setBusy("Creating reviewed quotation");setError("");
+    try{
+      const result=await postJobs<{quoteId:string;docId:string;docUrl:string;message:string}>("/jobs/api/quote",{mode:"quoteCreate",business,jobId,title,address,pricing:"one",cataloguePricing:catalogueReview,catalogueScope:description.trim()});
+      setCatalogueDraft(true);setQuoteId(result.quoteId);setDocId(result.docId);setDocUrl(result.docUrl);setOffer("formal");setDeliveryChecked(false);setMessage(result.message);setStep("ready");
+    }catch(reason){fail(reason);}finally{setBusy("");}
   }
 
   async function createFormalFromWords() {
@@ -231,6 +246,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
   }
 
   function updateFromDoc() {
+    if(catalogueDraft){setError("Use Prepare formal PDF + link for the reviewed quotation; the original price is protected.");return;}
     if (!quoteUpdateShouldSend(docId, quoteUpdateLock.current)) return;
     setBusy("Reading the doc");
     setError("");
@@ -494,15 +510,19 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
           ) : null}
         </Alert>
       ) : null}
-      {step === "ask" && !busy ? (
+      {step==="ask"&&!busy&&fencePreview?<FenceInvoicePreview jobId={jobId} clientName={customer} address={address} documentKind="quote" onBack={()=>setFencePreview(false)}/>:null}
+      {step === "ask" && !busy && !fencePreview ? (
         <div className="flex flex-col gap-3">
           <p className="text-base">{title || address}</p>
+          {business==="emoro"&&testQuote&&process.env.NEXT_PUBLIC_ORO_FENCE_INVOICE_CANDIDATE==="1"?<JobsButton type="button" variant="outline" onClick={()=>setFencePreview(true)}>Shared boundary fence (TEST preview)</JobsButton>:null}
           <label className="flex flex-col gap-2 text-base">
             Description
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={6} className={`${fieldClass} min-h-40 py-3`} placeholder="What this quote covers. Type it here. It is not taken from the job." />
           </label>
+          <ReportDocumentImport business={business} jobId={jobId} kind="quote" onUse={value=>{if(value.kind==="quote"){setDescription(value.scope);setCatalogueReview(null);}}}/>
           <PriceHintLine business={business} text={`${description} ${brief}`} />
-          <ServicePricingWorkflow business={business} jobId={jobId} documentKind="quote"/>
+          <ServicePricingWorkflow business={business} jobId={jobId} documentKind="quote" onVerified={setCatalogueReview} onInvalidate={()=>setCatalogueReview(null)}/>
+          {catalogueReview&&pricing==="one"?<JobsButton type="button" disabled={!createEnabled||!description.trim()} onClick={()=>void createFormalFromCatalogue()}>Create quote from reviewed prices</JobsButton>:null}
           <div className="grid grid-cols-2 gap-2">
             <JobsButton type="button" aria-pressed={pricing === "one"} variant={pricing === "one" ? "solid" : "outline"} onClick={() => setPricing("one")}>One price</JobsButton>
             <JobsButton type="button" aria-pressed={pricing === "two"} variant={pricing === "two" ? "solid" : "outline"} onClick={() => setPricing("two")}>Two options</JobsButton>
@@ -513,7 +533,7 @@ export function QuoteWizard({ business, jobId, title, address, customer, initial
             {amountsReady("one", { one: totalEx, a: "", b: "" }) ? <span>Including GST {bricksInclusiveAmount(totalEx)}</span> : null}
           </label> : <p className="rounded-xl bg-neutral-100 p-3 text-sm">Two-option documents require the existing range template to be checked. Manual creation is paused for this format to prevent incorrect prices. Select One price to continue, or use your existing two-option template separately.</p>}
           <DictateButton onText={(said) => setDescription((current) => appendDictation(current, said))} />
-          <JobsButton type="button" disabled={!createEnabled || !manualFields} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
+          <JobsButton type="button" disabled={!createEnabled || !manualFields || Boolean(catalogueReview)} onClick={() => void createFormalFromWords()}>Create formal quote</JobsButton>
           {!createEnabled ? <p className="text-xs text-neutral-500">{actionHint("quoteCreateOff")}</p> : pricing === "one" && !manualFields ? <p className="text-xs text-neutral-500">Enter the description and amount.</p> : null}
           {testQuote && pricing === "one" ? <JobsButton type="button" variant="outline" disabled={!manualFields} onClick={() => void writeSimple()}>Write TEST email quote</JobsButton> : null}
           {draftFilled ? <p className="text-xs text-neutral-500">{actionHint("quoteDraftDone")}</p> : null}

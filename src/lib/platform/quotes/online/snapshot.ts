@@ -50,6 +50,7 @@ export function buildQuoteSnapshot(input: {
   termsSummary?: string;
   expiresAt: string;
   formalPdf?: QuoteSnapshot["formalPdf"];
+  formalDetails?: QuoteSnapshot["formalDetails"];
 }): QuoteSnapshot {
   const entity = invoiceEditorEntity(input.business);
   const lineItems = [...(input.lineItems ?? [])];
@@ -74,6 +75,7 @@ export function buildQuoteSnapshot(input: {
     termsSummary: (input.termsSummary ?? DEFAULT_QUOTE_TERMS_SUMMARY).trim() || DEFAULT_QUOTE_TERMS_SUMMARY,
     expiresAt: input.expiresAt,
     ...(input.formalPdf?{formalPdf:{...input.formalPdf}}:{}),
+    ...(input.formalPdf&&input.formalDetails?{formalDetails:structuredClone(input.formalDetails)}:{}),
   };
   return { ...draft, snapshotHash: snapshotHashOf(draft) };
 }
@@ -125,6 +127,7 @@ export function publicQuoteSnapshot(snapshot: QuoteSnapshot): QuoteSnapshot {
     expiresAt: snapshot.expiresAt,
     snapshotHash: snapshot.snapshotHash,
     ...(snapshot.formalPdf?{formalPdf:{...snapshot.formalPdf}}:{}),
+    ...(snapshot.formalPdf&&snapshot.formalDetails?{formalDetails:structuredClone(snapshot.formalDetails)}:{}),
   };
 }
 
@@ -139,8 +142,12 @@ export function parseFrozenQuoteSnapshot(value:unknown):QuoteSnapshot|null {
     if(!f||Object.keys(f).length!==2||typeof f.sha256!=="string"||typeof f.sourceSha256!=="string"||!/[a-f0-9]{64}/.test(f.sha256)||!/[a-f0-9]{64}/.test(f.sourceSha256)||f.sha256.length!==64||f.sourceSha256.length!==64)return null;
     keys.push("formalPdf");
   }
+  if(Object.hasOwn(row,"formalDetails")){
+    if(!row.formalPdf||!validFormalDetails(row.formalDetails))return null;
+    keys.push("formalDetails");
+  }
   if(Object.keys(row).length!==keys.length||!keys.every(k=>Object.hasOwn(row,k))||!isBusiness(row.billingEntity))return null;
-  const strings=keys.filter(k=>!["billingEntity","scopeItems","lineItems","subtotalExGstCents","gstCents","totalIncGstCents","formalPdf"].includes(k));
+  const strings=keys.filter(k=>!["billingEntity","scopeItems","lineItems","subtotalExGstCents","gstCents","totalIncGstCents","formalPdf","formalDetails"].includes(k));
   if(!strings.every(k=>typeof row[k]==="string")||!row.legalName||!row.tradingName||!row.abn||!row.email||
     !Number.isFinite(Date.parse(row.expiresAt as string))||!Array.isArray(row.scopeItems)||!row.scopeItems.every(x=>typeof x==="string")||!Array.isArray(row.lineItems))return null;
   if(!row.lineItems.every(x=>x&&typeof x==="object"&&typeof x.label==="string"&&x.label.trim()&&
@@ -151,4 +158,13 @@ export function parseFrozenQuoteSnapshot(value:unknown):QuoteSnapshot|null {
   const snapshot=row as unknown as QuoteSnapshot;
   if(!/^[a-f0-9]{64}$/.test(snapshot.snapshotHash)||snapshotHashOf(snapshot)!==snapshot.snapshotHash)return null;
   return snapshot;
+}
+
+export const FORMAL_DETAIL_HEADINGS=["Scope of works","Inclusions","Exclusions","Payment schedule","Quality assurance","Notes"] as const;
+function validFormalDetails(value:unknown):boolean{
+ if(!value||typeof value!=="object"||Array.isArray(value))return false;
+ const row=value as Record<string,unknown>;
+ if(Object.keys(row).length!==2||typeof row.issueDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.issueDate)||!Number.isFinite(Date.parse(row.issueDate))||!Array.isArray(row.sections)||row.sections.length>6)return false;
+ const headings=new Set<string>();
+ return row.sections.every(section=>{if(!section||typeof section!=="object"||Object.keys(section).length!==2||typeof section.heading!=="string"||!(FORMAL_DETAIL_HEADINGS as readonly string[]).includes(section.heading)||headings.has(section.heading)||typeof section.text!=="string"||!section.text.trim()||section.text.length>12000)return false;headings.add(section.heading);return true;});
 }

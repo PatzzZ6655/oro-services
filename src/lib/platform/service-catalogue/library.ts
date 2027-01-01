@@ -1,6 +1,6 @@
 import { defaultServiceCatalogue } from "./seed";
 import { priceVisit } from "./pricing";
-import { centsToDollarString, withGst } from "./money";
+import { centsToDollarString, withGst, splitInclusiveGst, applyPercentCents, MATERIALS_ALLOWANCE_PERCENT } from "./money";
 import type { MoneyTotals, ServiceCatalogueItem, TradeCategory } from "./types";
 import type { Business } from "@/lib/jobs-app/types";
 
@@ -33,18 +33,37 @@ const tidy=(s:string)=>s.trim().toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 
 const baselineDate="2026-12-26";
 const quoteRequired = [
-  ["emb-wall-paint-carpentry","Wall / painting / carpentry","emoro","handyman",["wall repair","painting","cabinet","beam crack"]],
-  ["emb-fence-gate","Fence / gate","emoro","handyman",["fence leaning","fencing","gate repair"]],
-  ["emb-floor-tiles","Flooring / tiles","emoro","handyman",["floor","tile","skirting"]],
-  ["emb-minimum-standards","Property minimum standards","emoro","handyman",["rental minimum standards","safety"]],
-  ["emb-external-maintenance","External maintenance","emoro","handyman",["outdoor","garden","external repairs"]],
-  ["emp-fixture-service","Tapware / toilet / fixture repair","emporo","plumbing",["tap","toilet","cistern","basin"]],
-  ["emp-main-drain","Main drain clearance","emporo","plumbing",["blocked drain","jetter","sewer"]],
+  ["emb-wall-paint-carpentry","Wall / painting / carpentry","emoro","handyman",["wall repair","plaster patch","paint touch up","painting","ceiling crack","cabinet","beam crack","skirting","architrave"]],
+  ["emb-fence-gate","Fence / gate","emoro","handyman",["fence leaning","fencing","gate repair","rotted post","loose paling","fence rail","gate hinge"]],
+  ["emb-floor-tiles","Flooring / tiles","emoro","handyman",["floor","tile","skirting","threshold","transition strip","floor board","grout repair"]],
+  ["emb-minimum-standards","Property minimum standards","emoro","handyman",["rental minimum standards","safety","blind cord anchor","window latch","door lock","draught sealing"]],
+  ["emb-external-maintenance","External maintenance","emoro","handyman",["outdoor","garden","external repairs","deck repair","step repair","pressure washing"]],
+  ["emp-fixture-service","Tapware / toilet / fixture repair","emporo","plumbing",["tap","tap washer","tap cartridge","toilet","cistern","inlet valve","outlet valve","toilet seat","basin","pan connector"]],
+  ["emp-main-drain","Main drain clearance","emporo","plumbing",["blocked drain","jetter","sewer","main drain","mechanical drain","hydro jet"]],
   ["emp-cctv","Drain CCTV inspection","emporo","plumbing",["CCTV","camera inspection"]],
-  ["emp-hot-water","Hot water service / replacement","emporo","plumbing",["hot water","water heater"]],
+  ["emp-hot-water","Hot water service / replacement","emporo","plumbing",["hot water","water heater","system replacement","hot water service"]],
   ["emp-gas-referral","Gas appliance / licensed specialist assessment","emporo","plumbing",["gas appliance","gas safety"]],
-  ["emp-stormwater","Stormwater / roof drainage","emporo","plumbing",["stormwater","roof gutter","downpipe"]],
-  ["emp-wet-area","Wet-area water ingress / sealing","emporo","plumbing",["shower leak","water ingress","sealant"]],
+  ["emp-stormwater","Stormwater / roof drainage","emporo","plumbing",["stormwater","roof gutter","downpipe","rainhead","flashing","boundary trap"]],
+  ["emp-wet-area","Wet-area water ingress / sealing","emporo","plumbing",["shower leak","water ingress","sealant","wet area","bath seal","epoxy grout"]],
+  ["emb-door-window-hardware","Door and window hardware / adjustment","emoro","handyman",["door plane","door hinge","window roller","door closer","sliding door track","latch","striker"]],
+  ["emb-cabinet-storage","Cabinetry, drawers and shelving","emoro","handyman",["cupboard hinge","drawer runner","cabinet door","shelf mount"]],
+  ["emb-plaster-ceiling","Wall or ceiling patch and preparation","emoro","handyman",["plasterboard","wall hole","ceiling repair","patch sanding"]],
+  ["emb-painting-area","Painting by room or measured area","emoro","handyman",["repaint wall","ceiling paint","paint trim","paint coats","square metre"]],
+  ["emb-fence-replacement","Fence replacement and demolition","emoro","handyman",["timber paling","colorbond","fence removal","fence linear metre","fence height","gate installation"]],
+  ["emb-floor-replacement","Flooring / tile replacement","emoro","handyman",["tile replacement","floorboard replacement","floor area","substrate","skirting replacement"]],
+  ["emb-gutter-cleaning","Accessible gutter / downpipe cleaning","emoro","handyman",["gutter clearing","single storey","double storey","debris","gutter guard","roof access"]],
+  ["emb-deck-external","Deck and external timber maintenance","emoro","handyman",["deck board","external trim","timber steps","outdoor rail"]],
+  ["emb-sealant-replacement","Maintenance sealant replacement","emoro","handyman",["silicone","reseal window","reseal bath","vanity perimeter","sealant length"]],
+  ["emb-safety-rectification","Rental safety minor rectification","emoro","handyman",["blind cord anchor","window restricter","latch repair","minor safety repairs"]],
+  ["emb-lock-glazing-referral","Specialist locksmith / glazing referral","emoro","specialist_partner",["rekey","lockout","broken glass","glazier"]],
+  ["emb-structural-referral","Structural or specialist assessment referral","emoro","specialist_partner",["beam assessment","structural crack","engineer referral"]],
+  ["emp-visible-supply","Visible supply leak / pipe & valve repair","emporo","plumbing",["isolation valve","burst pipe","flexible hose","water supply leak"]],
+  ["emp-fixture-drain","Fixture drain or trap service","emporo","plumbing",["bath waste","shower waste","sink drain","trap replacement"]],
+  ["emp-pipe-replacement","Pipe or drainage replacement","emporo","plumbing",["stormwater replacement","sewer replacement","pipe length","excavation","boundary trap"]],
+  ["emp-hot-water-replacement","Hot water replacement / unit and disposal","emporo","plumbing",["hot water install","hot water disposal","new hot water unit"]],
+  ["emp-roof-drainage-repair","Roof drainage inspection / repair","emporo","plumbing",["gutter repair","downpipe replacement","roof flashing","roof drainage"]],
+  ["emp-specialist-leak-referral","Specialist leak location / external quote","emporo","specialist_partner",["acoustic location","electronic leak location","concealed leak referral"]],
+
 ] as const;
 
 /** Proposed internal search categories have no standard price. They cannot be issued as rates. */
@@ -56,7 +75,22 @@ export const initialServiceVersions: readonly ServiceVersion[] = [
     rate:service.billingUnit==="indicative_range"?{kind:"indicative",minIncGstCents:withGst(service.indicativeRangeMinExGstCents!,service.gstApplicable).amountIncGstCents,maxIncGstCents:withGst(service.indicativeRangeMaxExGstCents!,service.gstApplicable).amountIncGstCents}:{kind:"timed",service},
     source:"Existing approved catalogue seed; verify effective date and rates before live activation",
   })),
-  ...quoteRequired.map(([serviceId,name,catalogueBrand,trade,aliases]):ServiceVersion=>({orgId:"oro",serviceId,version:1,effectiveFrom:baselineDate,name,aliases,catalogueBrand,trade,active:true,public:false,rate:{kind:"quote_required"},source:"Historical service category; price not approved"})),
+  // Proposed effective date for offline validation only. Production installation requires a separately approved date.
+  ...defaultServiceCatalogue.filter(service=>service.serviceId==="emp-plumb-general-first-hour").map((service):ServiceVersion=>({
+    orgId:service.orgId,serviceId:service.serviceId,version:2,effectiveFrom:"2027-01-01",
+    name:"General Plumbing Labour (30 mins Minimum)",aliases:["ordinary plumbing","general plumbing labour","standard hours","minor plumbing repair"],
+    catalogueBrand:service.business,trade:service.tradeCategory,active:true,public:true,
+    rate:{kind:"timed",service:{...service,priceListWording:"General Plumbing Labour (standard hours) — $150.00 incl. GST for the first 30 minutes; $60.00 incl. GST per additional 30 minutes. Materials and specialist services separate.",taxInvoiceWording:"General Plumbing Labour (30 mins Minimum)",standardRateExGstCents:13636,includedMinutes:30,incrementMinutes:30,additionalRateExGstCents:5455,additionalRateIncGstCents:6000}},
+    source:"Owner-confirmed standard-hours tariff; candidate only, not installed or published",
+  })),
+  ...defaultServiceCatalogue.filter(service=>service.serviceId==="emb-handy-door-hardware").map((service):ServiceVersion=>({
+    orgId:service.orgId,serviceId:service.serviceId,version:2,effectiveFrom:"2027-01-01",
+    name:service.taxInvoiceWording,aliases:["door hardware","gate lock","door lock","handyman repair"],
+    catalogueBrand:service.business,trade:service.tradeCategory,active:true,public:true,
+    rate:{kind:"timed",service:{...service,priceListWording:"Door, Gate & Lock Hardware — handyman labour $80.00 per hour ex GST in 15-minute increments. Materials are additional; see the materials policy below."}},
+    source:"Owner-confirmed materials policy; candidate only, not published",
+  })),
+  ...quoteRequired.map(([serviceId,name,catalogueBrand,trade,aliases]):ServiceVersion=>({orgId:"oro",serviceId,version:1,effectiveFrom:baselineDate,name,aliases,catalogueBrand,trade,active:true,public:false,rate:{kind:"quote_required"},source:"Internal service category candidate; price not approved"})),
 ];
 
 /** Select latest effective version, including retirement; NEVER fall back to older active rate. */
@@ -97,7 +131,10 @@ export type AttendanceSelection={
   serviceIds:readonly string[];
   plumbingMinutes?:number;
   handymanMinutes?:number;
+  /** Legacy input only; never combine with classified material prices. */
   materialsCostExGstCents?:number;
+  stockMaterialPriceExGstCents?:number;
+  nonStockMaterialCostExGstCents?:number;
 };
 export type ItemSelection={serviceId:string;quantity:string};
 export type CustomSelection={description:string;unit:QuantityUnit;quantity:string;rateExGstCents:number;gstApplicable:boolean;reason:string};
@@ -136,6 +173,7 @@ export function priceLibrarySelection(input:PriceSelection,rows:readonly Service
       const service=row.rate.service;
       if(service.billingUnit!=="hour"||!service.sameVisitEligible||!service.active||service.standardRateExGstCents===null||service.additionalRateExGstCents===null||!Number.isSafeInteger(service.includedMinutes)||service.includedMinutes!<=0||!Number.isSafeInteger(service.incrementMinutes)||service.incrementMinutes<=0)throw new Error("Invalid timed tariff.");
       cents(service.standardRateExGstCents);cents(service.additionalRateExGstCents);
+      if(service.additionalRateIncGstCents!==undefined&&(!service.gstApplicable||cents(service.additionalRateIncGstCents)===0||splitInclusiveGst(service.additionalRateIncGstCents).amountExGstCents!==service.additionalRateExGstCents))throw new Error("Invalid inclusive timed tariff.");
       return service;
     });
     for(const trade of ["plumbing","handyman"] as const){
@@ -148,8 +186,16 @@ export function priceLibrarySelection(input:PriceSelection,rows:readonly Service
       if(needed&&(!Number.isSafeInteger(minutes)||minutes!<=0||minutes!>24*60)||!needed&&minutes!==undefined)throw new Error("Enter actual positive minutes for each selected trade only.");
     };
     checkMinutes(plumbing,visit.plumbingMinutes);checkMinutes(handyman,visit.handymanMinutes);
+    const stock=visit.stockMaterialPriceExGstCents,nonStock=visit.nonStockMaterialCostExGstCents;
+    const classified=stock!==undefined||nonStock!==undefined;
+    if(classified&&visit.materialsCostExGstCents!==undefined)throw new Error("Choose classified stock/non-stock amounts or the legacy material amount, not both.");
     if(visit.materialsCostExGstCents!==undefined)cents(visit.materialsCostExGstCents);
+    if(stock!==undefined)cents(stock);if(nonStock!==undefined)cents(nonStock);
     const priced=priceVisit({tasks:visit.serviceIds.map(serviceId=>({serviceId})),catalogue,plumbingOnSiteMinutes:visit.plumbingMinutes,handymanOnSiteMinutes:visit.handymanMinutes,materialsCostExGstCents:visit.materialsCostExGstCents});
+    if(classified){
+      if(stock)lines.push({label:"Stock materials supplied",attendanceId:visit.attendanceId,...withGst(stock)});
+      if(nonStock){const sell=cents(nonStock+applyPercentCents(nonStock,MATERIALS_ALLOWANCE_PERCENT));lines.push({label:"Non-stock materials supplied (including procurement allowance)",attendanceId:visit.attendanceId,...withGst(sell)});}
+    }
     for(const line of priced.lines){
       const base={label:line.label,amountExGstCents:line.amountExGstCents,gstCents:line.gstCents,amountIncGstCents:line.amountIncGstCents};
       if(line.kind==="materials")base.label="Materials"; // Internal cost/allowance is not customer wording.

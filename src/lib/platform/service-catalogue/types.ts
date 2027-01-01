@@ -25,6 +25,8 @@ export type ServiceCatalogueItem = {
   incrementMinutes: number;
   /** Charge per increment after the included duration. */
   additionalRateExGstCents: number | null;
+  /** Optional inclusive advertised rate; calculate GST from the exact inclusive amount. */
+  additionalRateIncGstCents?: number;
   sameVisitEligible: boolean;
   gstApplicable: boolean;
   active: boolean;

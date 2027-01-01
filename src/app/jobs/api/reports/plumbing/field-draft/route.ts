@@ -1,3 +1,4 @@
+import {reportToEditableDraft} from "@/lib/platform/reports/plumbing/document-draft";
 import { connection } from "next/server";
 import { jobsJson,requireJobsUser } from "@/lib/jobs-app/guard";
 import { jobsCookieValue,readJobsSession } from "@/lib/jobs-app/session";
@@ -16,7 +17,7 @@ export async function POST(request:Request){
  if(!fieldDraftEnabled())return jobsJson({ok:false,message:"Field report drafts are not enabled. Nothing was saved."},403);
  const actor=await readJobsSession(jobsCookieValue(request));if(!actor)return jobsJson({ok:false,message:"Sign in again."},401);
  const body=await request.json().catch(()=>null) as Record<string,unknown>|null;
- if(!body||!isBusiness(body.business)||typeof body.jobId!=="string"||!["list","load","save","photos"].includes(String(body.action)))return jobsJson({ok:false,message:"Choose a verified work order."},400);
+ if(!body||!isBusiness(body.business)||typeof body.jobId!=="string"||!["list","load","save","photos","document-options","document-draft"].includes(String(body.action)))return jobsJson({ok:false,message:"Choose a verified work order."},400);
  if(body.action!=="list"&&body.action!=="photos"&&!validAttendanceDate(body.attendanceDate))return jobsJson({ok:false,message:"Choose a valid attendance date."},400);
  const opened=await openBillingQuery();
  if(!opened||opened.branch!==testBranchId)return jobsJson({ok:false,message:"The report database could not be verified. Nothing was saved."},503);
@@ -27,6 +28,16 @@ export async function POST(request:Request){
   if(body.action==="photos"){const choices=await listBoundReportPhotoChoices({business:identity.business,jobId:identity.jobId});return jobsJson({ok:true,photos:choices??[],photoGalleryAvailable:choices!==null});}
   if(body.action==="list")return jobsJson({ok:true,dates:await listFieldDrafts(opened.query,identity),jobId:identity.jobId,address:identity.address});
   const date=body.attendanceDate as string;
+  if(body.action==="document-options"||body.action==="document-draft"){
+   const saved=await readFieldDraft(opened.query,identity,date);
+   if(!saved)return jobsJson({ok:false,message:"No saved report for this attendance."},404);
+   if(body.action==="document-options")return jobsJson({ok:true,revision:saved.revision,issues:(saved.draft.locationDetails??[]).filter(r=>r.result==="issue_noted"&&r.observation.trim()).map(r=>({id:r.id,label:[r.level,r.area,r.element,r.observation].filter(Boolean).join(" / ")})),hasRecommendations:Boolean(saved.draft.recommendations.trim()),hasWork:Boolean(saved.draft.workCompleted.trim())});
+   if(body.expectedRevision!==saved.revision)return jobsJson({ok:false,message:"The saved report changed. Select the current version again."},409);
+   if(body.kind!=="invoice"&&body.kind!=="quote")return jobsJson({ok:false,message:"Choose invoice or quote."},400);
+   const ids=body.selectedIssueIds??[];
+   if(!Array.isArray(ids)||ids.some(x=>typeof x!=="string")||ids.length>100)return jobsJson({ok:false,message:"Choose the observed issues."},400);
+   try{return jobsJson({ok:true,document:reportToEditableDraft({source:{orgId:"oro",business:identity.business,jobId:identity.jobId,attendanceDate:date,revision:saved.revision},report:saved.draft,kind:body.kind,selectedIssueIds:ids,includeRecommendations:body.includeRecommendations===true})});}catch{return jobsJson({ok:false,message:"Select verified performed work or outstanding issues. No prices were inferred."},422);}
+  }
   if(body.action==="load"){
    const saved=await readFieldDraft(opened.query,identity,date);
    const choices=await listBoundReportPhotoChoices({business:identity.business,jobId:identity.jobId});

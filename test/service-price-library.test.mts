@@ -8,9 +8,11 @@ const basin="emp-plumb-unclog-waste-basin",leak="emp-plumb-initial-leak-investig
 
 test("catalogue separates priced entries and quote-required work, no cross-org search",()=>{
  const active=catalogueAsOf(initialServiceVersions,"oro",base.asOf);
- assert.equal(active.length,18);
+ assert.equal(active.length,36);
  assert.equal(searchServices(active,"fence").find(r=>r.serviceId==="emb-fence-gate")?.rate.kind,"quote_required");
  assert.equal(publicServiceRates(active).length,6);
+ assert.ok(searchServices(active,"gutter guard").some(r=>r.serviceId==="emb-gutter-cleaning"));
+ assert.ok(searchServices(active,"pan connector").some(r=>r.serviceId==="emp-fixture-service"));
  assert.equal(catalogueAsOf(initialServiceVersions,"another-org",base.asOf).length,0);
 });
 
@@ -191,4 +193,101 @@ test("customer price list projection is generated from current approved library 
  const baseRow=initialServiceVersions.find(r=>r.serviceId===handy)!;
  const retired={...baseRow,version:2,effectiveFrom:"2027-01-01",active:false,public:false};
  assert.equal(buildVersionedPriceListView([...initialServiceVersions,retired],"oro","2027-01-01").businesses.flatMap(b=>b.trades.flatMap(t=>t.items)).length,5);
+});
+
+import { catalogueFormalQuoteFields } from "../src/lib/platform/quotes/online/catalogue-formal-draft";
+import { readStoredCatalogueDraft,catalogueInvoiceFigures } from "../src/lib/platform/service-catalogue/stored-document";
+import { catalogueDocumentsLiveOn,catalogueJobLock,reserveLegacyWithCatalogueGuard } from "../src/lib/platform/service-catalogue/live-admission";
+
+test("formal quote draft preserves reviewed total or refuses mixed GST incompatible with existing template",()=>{
+ const identity={orgId:"oro",business:"emoro" as const,jobId:"fixture",documentKind:"quote" as const,asOf:base.asOf};
+ const selection={...base,attendances:[{attendanceId:"fixture-a",serviceIds:[basin,leak],plumbingMinutes:90}]};
+ const review=reviewLibraryPrice(identity,selection,initialServiceVersions);
+ const plan=prepareCatalogueDocument({identity,selection,reviewHash:review.reviewHash,quotePricing:"one"},initialServiceVersions,{quotes:0,invoices:0,other:0});
+ const fields=catalogueFormalQuoteFields(plan,"Fixture scope");
+ assert.equal(fields.amount,"360.00");assert.match(fields.sections.workItems[0]!.desc,/Combined Work Discount/);
+ assert.match(fields.sections.notes[2]!,/396.00/);
+ assert.throws(()=>catalogueFormalQuoteFields({...plan,snapshot:{...plan.snapshot,gstCents:0,totalIncGstCents:36000}},"Fixture scope"));
+});
+
+test("stored catalogue snapshot admits only exact registered job/document/hash and rejects stale amount table",async()=>{
+ const identity={orgId:"oro",business:"emoro" as const,jobId:"a".repeat(32),documentKind:"general_invoice" as const,asOf:base.asOf};
+ const selection={...base,attendances:[{attendanceId:"fixture-a",serviceIds:[basin,leak],plumbingMinutes:90}]};
+ const review=reviewLibraryPrice(identity,selection,initialServiceVersions);
+ const row={number:"EMB_INV_0001",business:"emoro",job_id:identity.jobId,sections:{docId:"fixture-doc-id",cataloguePricing:{state:"registered",identity,...review}}};
+ const q=(async()=>[row]) as Query;
+ const input={business:"emoro" as const,jobId:identity.jobId,number:row.number,docId:"fixture-doc-id",kind:"invoice" as const};
+ const stored=await readStoredCatalogueDraft(q,input);assert.ok(stored);
+ const completed=[["Description","Amount (AUD)"],...invoiceAmountTableRows(review.snapshot).map(r=>[r.description,r.amount])];
+ assert.deepEqual(catalogueInvoiceFigures(stored!,fixtureDoc(completed)),{amountEx:"360.00",gst:"36.00",amountInc:"396.00"});
+ completed[completed.length-1]![1]="$999";assert.throws(()=>catalogueInvoiceFigures(stored!,fixtureDoc(completed)));
+ await assert.rejects(readStoredCatalogueDraft((async()=>[{...row,sections:{...row.sections,cataloguePricing:{...row.sections.cataloguePricing,state:"reserved"}}}]) as Query,input));
+ await assert.rejects(readStoredCatalogueDraft(q,{...input,docId:"other-doc"}));
+});
+
+test("live library defaults off and legacy reservation keeps exact old path while off",async()=>{
+ assert.equal(catalogueDocumentsLiveOn({}),false);
+ assert.equal(catalogueDocumentsLiveOn({PLATFORM_SERVICE_PRICE_LIBRARY_DOCUMENTS_LIVE:"1"}),false);
+ assert.equal(catalogueJobLock("oro","a-b-c"),"oro-document:oro:abc");
+ const q=(async()=>[]) as Query;
+ assert.equal(await reserveLegacyWithCatalogueGuard(q,"fixture",async tx=>{assert.equal(tx,q);return "old";},{}),"old");
+});
+
+test("new ordinary plumbing version preserves exact $150 + $60 inclusive pricing and old rates",()=>{
+ const general="emp-plumb-general-first-hour";
+ const priced=(minutes:number,asOf="2027-01-01")=>priceLibrarySelection({...base,asOf,attendances:[{attendanceId:"general-plumbing",serviceIds:[general],plumbingMinutes:minutes}]});
+ assert.equal(priced(15).totalIncGstCents,15000);
+ assert.equal(priced(30).totalIncGstCents,15000);
+ assert.equal(priced(31).totalIncGstCents,21000);
+ assert.equal(priced(60).totalIncGstCents,21000);
+ assert.equal(priced(90).totalIncGstCents,27000);
+ assert.equal(priced(120).totalIncGstCents,33000);
+ assert.equal(priced(150).totalIncGstCents,39000);
+ assert.equal(priced(60).gstCents,1909);
+ assert.equal(priced(60).subtotalExGstCents,19091);
+ assert.equal(priced(60,"2026-12-31").totalIncGstCents,33000);
+ assert.equal(priced(60).selectedVersions[0]!.version,2);
+ assert.equal(priceLibrarySelection({...base,attendances:[{attendanceId:"existing",serviceIds:[leak],plumbingMinutes:30}]}).totalIncGstCents,19800);
+ assert.throws(()=>priceLibrarySelection({...base,attendances:[{attendanceId:"mixed",serviceIds:[general,leak],plumbingMinutes:60}]}),/incompatible/);
+});
+
+test("persisted inclusive rate retains exact gross increment and rejects incompatible net",async()=>{
+ const {validatedRate}=await import("../src/lib/platform/service-catalogue/library-store");
+ const row=initialServiceVersions.find(v=>v.serviceId==="emp-plumb-general-first-hour"&&v.version===2)!;
+ assert.equal(row.rate.kind,"timed");
+ if(row.rate.kind!=="timed")throw new Error("expected timed");
+ const rate=row.rate;
+ const stored=validatedRate(rate,row);
+ assert.deepEqual(stored,rate);
+ assert.throws(()=>validatedRate({...rate,service:{...rate.service,additionalRateExGstCents:5454}},row),/Inclusive rate/);
+});
+
+test("stock selling price and non-stock procurement are classified, billed separately and never double counted",async()=>{
+ const selection={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,stockMaterialPriceExGstCents:1500,nonStockMaterialCostExGstCents:2000}]};
+ const r=priceLibrarySelection(selection);
+ assert.equal(r.lines.find(x=>x.label==="Stock materials supplied")?.amountExGstCents,1500);
+ assert.equal(r.lines.find(x=>x.label.startsWith("Non-stock materials supplied"))?.amountExGstCents,2600);
+ assert.equal(r.totalIncGstCents,13310);
+ assert.equal(priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,stockMaterialPriceExGstCents:0,nonStockMaterialCostExGstCents:500}]}).lines.find(x=>x.label.startsWith("Non-stock materials supplied"))?.amountExGstCents,650);
+ assert.throws(()=>priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,materialsCostExGstCents:2000}]}),/not both/);
+ assert.throws(()=>priceLibrarySelection({...selection,attendances:[{...selection.attendances[0]!,nonStockMaterialCostExGstCents:-1}]}),/Invalid rate/);
+ const {reviewLibraryPrice}=await import("../src/lib/platform/service-catalogue/library-review");
+ const review=reviewLibraryPrice({orgId:base.orgId,business:base.billingEntity,jobId:"fixture-job",documentKind:"general_invoice",asOf:base.asOf},selection,initialServiceVersions);
+ assert.equal(review.snapshot.totalIncGstCents,r.totalIncGstCents);
+});
+
+test("versioned customer Price List explains minimum, access, non-stock procurement, urgent work and photo preparation",async()=>{
+ const {buildVersionedPriceListView}=await import("../src/lib/platform/service-catalogue/versioned-price-list");
+ const view=buildVersionedPriceListView(initialServiceVersions,"oro","2027-01-01");const copy=view.rules.map(rule=>rule.heading+" "+rule.body).join("\n");
+ assert.match(copy,/cost plus 30%/);assert.match(copy,/not charged again as labour/);assert.match(copy,/brand, model or serial number/);assert.match(copy,/upper-storey/);assert.match(copy,/urgent/);assert.match(copy,/Group several small repairs/);
+ assert.doesNotMatch(JSON.stringify(view),/internal only|source_ref|serviceId|CostExGstCents/);
+});
+
+test("new live material selection rejects unclassified legacy input without changing history",async()=>{
+ const {requireClassifiedLiveMaterials}=await import("../src/lib/platform/service-catalogue/library-review");
+ const identity={orgId:base.orgId,business:base.billingEntity,jobId:"fixture-job",documentKind:"general_invoice" as const,asOf:base.asOf};
+ const legacy={...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,materialsCostExGstCents:2000}]};
+ assert.throws(()=>requireClassifiedLiveMaterials(identity,legacy),/Classify/);
+ assert.equal(priceLibrarySelection(legacy).totalIncGstCents,11660);
+ assert.doesNotThrow(()=>requireClassifiedLiveMaterials(identity,{...base,attendances:[{attendanceId:"a",serviceIds:[handy],handymanMinutes:60,nonStockMaterialCostExGstCents:2000}]}));
 });

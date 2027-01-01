@@ -1,5 +1,6 @@
 "use client";
 
+import { FenceInvoicePreview } from "./fence-invoice-preview";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { JobsClientError, postJobs } from "@/components/jobs/api";
@@ -8,6 +9,8 @@ import { InvoiceEmailReview } from "@/components/jobs/invoice-email";
 import { ReviseBox } from "@/components/jobs/revise-box";
 import { ActionHint } from "@/components/jobs/action-hint";
 import { PriceHintLine } from "@/components/jobs/price-hint";
+import type { PriceSelection } from "@/lib/platform/service-catalogue/library";
+import { ReportDocumentImport } from "./report-document-import";
 import { ServicePricingWorkflow } from "@/components/jobs/service-pricing-workflow";
 import { SnippetPicker } from "@/components/jobs/snippet-picker";
 import type { InvoiceWorkspaceState } from "@/lib/jobs-app/invoice-workspace";
@@ -101,6 +104,7 @@ type CreatedBody = {
   message: string;
   amountSuggestion?: string;
   stageFilled?: boolean;
+  cataloguePricingCreated?: boolean;
 };
 
 type Saved = {
@@ -119,6 +123,8 @@ type Saved = {
   primaryObjective: string;
   tasks: InvoiceTask[];
   narrativeBuffer: string | null;
+  catalogueMode: boolean;
+  cataloguePricing: {selection:PriceSelection;reviewHash:string}|null;
   recommendationOn: boolean;
   recommendation: string;
   notesMode: NotesMode;
@@ -165,6 +171,8 @@ function blank(jobId: string, clientName: string, address: string): Saved {
     primaryObjective: "",
     tasks: [{ label: "", text: "" }],
     narrativeBuffer: null,
+    catalogueMode: false,
+    cataloguePricing: null,
     recommendationOn: false,
     recommendation: "",
     notesMode: "remove",
@@ -207,6 +215,8 @@ function readSaved(jobId: string, business: Business, clientName: string, addres
       ...value,
       jobId,
       invoiceType: invoiceTypes.includes(value.invoiceType as InvoiceType) ? (value.invoiceType as InvoiceType) : "general",
+      catalogueMode: value.catalogueMode===true,
+      cataloguePricing: null, // Always review again on reopening a stored draft.
       narrativeBuffer: typeof value.narrativeBuffer === "string" ? value.narrativeBuffer.slice(0,12000) : null,
       tasks: Array.isArray(value.tasks) && value.tasks.length > 0 ? value.tasks.slice(0, 12) : fresh.tasks,
       notesMode: isNotesMode(value.notesMode) ? value.notesMode : "remove",
@@ -292,6 +302,7 @@ function InvoiceWizardForJob({
   const choiceClass = (on: boolean, off = false) => choiceButtonClass(on, desk ? "desk" : "jobs", off);
   const [form, setForm] = useState<Saved>(() => (fresh ? blank(jobId, clientName, address) : readSaved(jobId, business, clientName, address, draftKey)));
   const [busy, setBusy] = useState("");
+  const [fencePreview,setFencePreview]=useState(false);
   const [error, setError] = useState("");
   const [acceptedQuote, setAcceptedQuote] = useState<EmailQuote | null>(null);
   const [differences, setDifferences] = useState<{ label: string; quote: string; invoice: string }[]>([]);
@@ -299,6 +310,8 @@ function InvoiceWizardForJob({
   const native = testJob || liveInvoice;
   const unifiedNarrative = native && (form.invoiceType === "general" || form.invoiceType === "final");
   const narrativeDirty = form.narrativeBuffer !== null;
+  const catalogueLive=process.env.NEXT_PUBLIC_ORO_SERVICE_LIBRARY_LIVE==="1"&&native&&form.invoiceType==="general";
+  const usesCatalogue=catalogueLive&&form.catalogueMode;
   const narrativeText = form.narrativeBuffer ?? formatInvoiceNarrative(form);
   const [copyStatus,setCopyStatus]=useState("");
   const narrativeRef=useRef<HTMLTextAreaElement>(null);
@@ -480,6 +493,7 @@ function InvoiceWizardForJob({
       scopeArea: form.invoiceType === "deposit" ? form.scopeArea : "",
       depositObjective: form.invoiceType === "deposit" ? form.depositObjective : "",
       conditions: form.invoiceType === "deposit" ? form.conditions.filter((item) => item.on).map((item) => item.text) : [],
+      ...(usesCatalogue&&form.cataloguePricing?{cataloguePricing:form.cataloguePricing}:{}),
       ...(native ? {
         modules: { ...form.modules, recommendation: form.recommendationOn },
         selectedPhotoNotes: form.photoOptions.filter((item) => item.on).map((item) => item.label),
@@ -490,6 +504,7 @@ function InvoiceWizardForJob({
   async function generate() {
     if (pending.current) return;
     if(narrativeDirty){setError("Apply the edited invoice wording before creating the draft.");return;}
+    if(usesCatalogue&&!form.cataloguePricing){setError("Review the catalogue prices before creating the draft.");return;}
     if (form.manualDraft && !manualInvoiceContentReady(form)) {
       setError("Enter the reviewed work or scope before creating the invoice.");
       return;
@@ -513,7 +528,7 @@ function InvoiceWizardForJob({
         const docId = googleDocId(created.docUrl);
         let pdfUrl = "";
         let createdMessage = created.message;
-        if (native && docId) {
+        if (native && docId && !created.cataloguePricingCreated) {
           setBusy("Saving the PDF");
           const filed = await postJobs<{ message: string; pdfId?: string; pdfUrl?: string }>("/jobs/api/invoice", {
             mode: "invoiceRefresh",
@@ -637,7 +652,8 @@ function InvoiceWizardForJob({
     <InvoiceFrame desk={desk} inWorkspace={inWorkspace} back={back}>
       {busy ? (desk ? <p className="text-sm text-slate-500">{busy}</p> : <Spinner label={busy} />) : null}
       {error ? (desk ? <p className="text-sm text-slate-900">{error}</p> : <Alert>{error}</Alert>) : null}
-      {form.step === "type" && !busy ? (
+      {form.step === "type" && !busy && fencePreview ? <FenceInvoicePreview jobId={jobId} clientName={clientName} address={address} onBack={()=>setFencePreview(false)}/> : null}
+      {form.step === "type" && !busy && !fencePreview ? (
         <div className="flex flex-col gap-3">
           <p className={textClass}>What kind of invoice is this?</p>
           {(native ? nativeInvoiceTypeList(showFinal) : invoiceTypes).map((type) => {
@@ -658,6 +674,7 @@ function InvoiceWizardForJob({
               </div>
             );
           })}
+          {business==="emoro"&&testJob&&process.env.NEXT_PUBLIC_ORO_FENCE_INVOICE_CANDIDATE==="1"?<button type="button" className={choiceClass(false)} onClick={()=>setFencePreview(true)}>Shared Fence Tax Invoice (TEST preview)</button>:null}
           <WizardButton desk={desk} type="button" onClick={loadContext} disabled={typeChoices.some((item) => item.type === form.invoiceType && !item.available)}>
             Continue
           </WizardButton>
@@ -739,6 +756,7 @@ function InvoiceWizardForJob({
               <h2 className="text-base font-semibold">Invoice wording</h2>
               <p className="text-sm text-slate-600">Write, copy or paste the three sections together. No amounts or identity information are copied from this box.</p>
             </div>
+            <ReportDocumentImport business={business} jobId={jobId} kind="invoice" onUse={value=>{if(value.kind==="invoice"){patch({narrativeBuffer:value.wording,cataloguePricing:null});setCopyStatus("Imported report wording; review and apply before creating.");}}}/>
             <textarea ref={narrativeRef} aria-label="Project scope, work completed and recommendations" className={`${inputClass} min-h-72 py-3 leading-relaxed`} rows={14} value={narrativeText} maxLength={12000} onChange={event=>{patch({narrativeBuffer:event.target.value});setCopyStatus("");}} />
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={async()=>{try{await navigator.clipboard.writeText(narrativeText);setCopyStatus("Copied");}catch{narrativeRef.current?.focus();narrativeRef.current?.select();setCopyStatus("Selected. Copy using your keyboard.");}}}>Copy wording</button>
@@ -836,8 +854,9 @@ function InvoiceWizardForJob({
             </div>
           ) : null}
           <PriceHintLine business={business} text={`${form.primaryObjective} ${form.tasks.map((task) => `${task.label} ${task.text}`).join(" ")} ${form.dictation}`} />
-          {native&&form.invoiceType==="general"?<ServicePricingWorkflow business={business} jobId={jobId} documentKind="general_invoice"/>:null}
-          <div className="flex flex-col gap-2">
+          {catalogueLive?<label className={checkClass}><input type="checkbox" className="h-6 w-6 accent-black" checked={form.catalogueMode} onChange={e=>patch({catalogueMode:e.target.checked,cataloguePricing:null})}/>Use reviewed service-library pricing</label>:null}
+          {native&&form.invoiceType==="general"&&(!catalogueLive||usesCatalogue)?<ServicePricingWorkflow business={business} jobId={jobId} documentKind="general_invoice" onVerified={usesCatalogue?value=>patch({cataloguePricing:value}):undefined} onInvalidate={()=>patch({cataloguePricing:null})}/>:null}
+          {!usesCatalogue?<><div className="flex flex-col gap-2">
             <p className={textClass}>Amount layout. Amounts are filled in the document, not here.</p>
             {amountLayouts.map((layout) => (
               <button key={layout} type="button" aria-pressed={form.amountLayout === layout} onClick={() => patch({ amountLayout: layout })} className={choiceClass(form.amountLayout === layout)}>
@@ -857,6 +876,7 @@ function InvoiceWizardForJob({
               Keep the callout
             </label>
           ) : null}
+          </>:null}
           <label className={labelClass}>
             Variation reason (optional)
             <textarea value={form.variationDesc} onChange={(event) => patch({ variationDesc: event.target.value })} rows={2} className={`${inputClass} py-3`} />
@@ -897,7 +917,7 @@ function InvoiceWizardForJob({
               <p className={desk ? "text-sm font-semibold text-slate-900" : "text-base font-semibold"}>Keep in the Doc</p>
               <p className={textClass}>{invoiceKeptNote(form.invoiceType)}</p>
               {(form.invoiceType === "stage1" || form.invoiceType === "stage2") && !form.stageAmountsReady ? <ActionHint id="stageAmounts" /> : null}
-              {optionalModulesFor(form.invoiceType).map((key) => {
+              {optionalModulesFor(form.invoiceType).filter(key=>!usesCatalogue||!["materials","callout","variation","deduction"].includes(key)).map((key) => {
                 const label = key === "materials" ? "Materials row" : key === "callout" ? "Call-out Fee row" : key === "variation" ? "Other / Variation row" : key === "deduction" ? "Call-out deduction row" : key === "qa" ? "QA box" : key === "notesTerms" ? "NOTES terms" : key === "investigative" ? "Investigative Repairs" : "Custom note";
                 return (
                 <label key={key} className={checkClass}>
@@ -916,7 +936,7 @@ function InvoiceWizardForJob({
               ))}
             </div>
           ) : null}
-          <WizardButton desk={desk} type="button" onClick={generate} disabled={busy !== "" || narrativeDirty}>
+          <WizardButton desk={desk} type="button" onClick={generate} disabled={busy !== "" || narrativeDirty || (usesCatalogue&&!form.cataloguePricing)}>
             Create
           </WizardButton>
         </div>
