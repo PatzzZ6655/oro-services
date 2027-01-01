@@ -23,7 +23,7 @@ import {
 } from "@/lib/platform/billing/invoice-mail";
 import type { QuoteCompany } from "@/lib/platform/billing/quote-mail";
 
-type ReportContext={draft:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean};
+type ReportContext={draft:PlumbingReportDraft;photos:ReportPhotoChoice[];photoGalleryAvailable:boolean;fieldDrafts?:{attendanceDate:string;revision:number;updatedAt:string}[];fieldOrigin?:{attendanceDate:string;revision:number};requiresFieldDraftChoice?:boolean};
 type ReviewedReport={liveEnabled:boolean;reviewHash:string;recipient:string;subject:string;text:string;reportPdfBase64:string;invoicePdfUrl:string;attachments:{kind:string;filename:string;byteSize:number;sha256:string}[]};
 function openReviewedReport(report:ReviewedReport){
   const bytes=Uint8Array.from(atob(report.reportPdfBase64),c=>c.charCodeAt(0));
@@ -82,6 +82,7 @@ export function InvoiceEmailReview({
   const [reportContext,setReportContext]=useState<ReportContext|null>(null);
   const [reportDraft,setReportDraft]=useState<PlumbingReportDraft|null>(null);
   const [reportEditing,setReportEditing]=useState(false);
+  const [reportChoosing,setReportChoosing]=useState(false);
   const [reportReview,setReportReview]=useState<{key:string;review:ReviewedReport}|null>(null);
   const canAddReport=!testJob&&!alreadySent&&invoiceType==="general"&&Boolean(pmEmail)&&Boolean(pdfUrl);
   const reportKey=JSON.stringify({business,jobId,invoiceNumber,address,pmEmail,variant,ticks,reportDraft});
@@ -104,7 +105,7 @@ export function InvoiceEmailReview({
   }), [address, business, date, greetingName, invoiceType, ticks, variant,reportDraft]);
 
   useEffect(()=>{
-    setReportContext(null);setReportDraft(null);setReportReview(null);setReportEditing(false);setConfirm(false);
+    setReportContext(null);setReportDraft(null);setReportReview(null);setReportEditing(false);setReportChoosing(false);setConfirm(false);
   },[business,jobId,invoiceNumber]);
   useEffect(() => {
     let cancel = false;
@@ -135,16 +136,25 @@ export function InvoiceEmailReview({
     if(!canAddReport||!begin("Opening report"))return;
     setConfirm(false);
     try{
-      const context=reportContext??await postJobs<ReportContext>("/jobs/api/invoice",{mode:"invoiceReportContext",...common});
-      setReportContext(context);setReportEditing(true);
+      const context=reportDraft&&reportContext?reportContext:await postJobs<ReportContext>("/jobs/api/invoice",{mode:"invoiceReportContext",...common});
+      setReportContext(context);if(context.requiresFieldDraftChoice){setReportChoosing(true);setReportEditing(false);}else setReportEditing(true);
     }catch(reason){setError(reason instanceof JobsClientError?reason.message:"A report could not be prepared for this invoice.")}
     finally{finish()}
+  }
+  async function chooseFieldReport(attendanceDate:string){
+    if(!begin("Opening attendance report"))return;
+    try{
+      const context=await postJobs<ReportContext>("/jobs/api/invoice",{mode:"invoiceReportContext",...common,fieldDraftDate:attendanceDate});
+      if(context.requiresFieldDraftChoice)throw Error("Choose the attendance again.");
+      setReportContext(context);setReportDraft(null);setReportReview(null);setReportChoosing(false);setConfirm(false);setReportEditing(true);
+    }catch(reason){setError(reason instanceof Error?reason.message:"The attendance could not be opened.");}
+    finally{finish();}
   }
   async function reviewReport(draft:PlumbingReportDraft){
     if(!begin("Preparing PDFs"))return;
     setReportDraft(draft);setReportReview(null);setConfirm(false);setReportEditing(false);
     try{
-      const review=await postJobs<ReviewedReport>("/jobs/api/invoice",{mode:"invoiceReportPreview",...common,reportDelivery:{draft}});
+      const review=await postJobs<ReviewedReport>("/jobs/api/invoice",{mode:"invoiceReportPreview",...common,reportDelivery:{draft,...(reportContext?.fieldOrigin?{fieldOrigin:reportContext.fieldOrigin}:{})}});
       if(!review.reviewHash||review.attachments?.length!==2||!review.reportPdfBase64||review.recipient.toLowerCase()!==pmEmail.toLowerCase())throw new Error("The report review was incomplete.");
       setReportReview({key:JSON.stringify({business,jobId,invoiceNumber,address,pmEmail,variant,ticks,reportDraft:draft}),review});
     }catch(reason){setError(reason instanceof Error?reason.message:"The two attachments could not be verified.")}
@@ -235,7 +245,7 @@ export function InvoiceEmailReview({
         ticks,
         type: invoiceType,
         confirm: true,
-        ...(reportDraft&&reviewed?{reportDelivery:{draft:reportDraft,reviewHash:reviewed.reviewHash}}:{}),
+        ...(reportDraft&&reviewed?{reportDelivery:{draft:reportDraft,reviewHash:reviewed.reviewHash,...(reportContext?.fieldOrigin?{fieldOrigin:reportContext.fieldOrigin}:{})}}:{}),
       });
       if(!result.sent)throw new Error(result.message||"The message was not sent.");
       setSent(result.message);
@@ -261,7 +271,8 @@ export function InvoiceEmailReview({
   const action = (label: string, onClick: () => void, disabled = false) => desk
     ? <button type="button" className="w-fit text-sm font-semibold text-slate-900 underline disabled:text-slate-400" disabled={disabled} onClick={onClick}>{label}</button>
     : <JobsButton type="button" variant="outline" disabled={disabled} onClick={onClick}>{label}</JobsButton>;
-  if(reportEditing&&reportContext&&reportContext.draft.billingEntity===business&&reportContext.draft.jobId.replace(/-/g,"")===jobId.replace(/-/g,""))return <PlumbingReportBuilder embedded={{initial:reportDraft??reportContext.draft,photos:reportContext.photos,photoGalleryAvailable:reportContext.photoGalleryAvailable,onUse:draft=>void reviewReport(draft),onCancel:()=>setReportEditing(false)}}/>;
+  if(reportChoosing&&reportContext)return <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"><h2 className="text-lg font-semibold">Choose an attendance report</h2><p className="text-sm text-slate-600">Select the saved attendance that belongs with this invoice, or prepare a separate report.</p>{error?<p role="alert" className="text-sm text-red-700">{error}</p>:null}{reportContext.fieldDrafts?.map(row=><JobsButton type="button" variant="outline" key={row.attendanceDate} disabled={Boolean(busy)} onClick={()=>void chooseFieldReport(row.attendanceDate)}>{row.attendanceDate} · revision {row.revision}</JobsButton>)}<JobsButton type="button" variant="outline" disabled={Boolean(busy)} onClick={()=>void chooseFieldReport("new")}>Start a separate report</JobsButton><JobsButton type="button" variant="text" disabled={Boolean(busy)} onClick={()=>setReportChoosing(false)}>Back to email</JobsButton></div>;
+  if(reportEditing&&reportContext&&reportContext.draft.billingEntity===business&&reportContext.draft.jobId.replace(/-/g,"")===jobId.replace(/-/g,""))return <PlumbingReportBuilder embedded={{initial:reportDraft??reportContext.draft,photos:reportContext.photos,photoGalleryAvailable:reportContext.photoGalleryAvailable,lockAttendanceDate:Boolean(reportContext.fieldOrigin),onUse:draft=>void reviewReport(draft),onCancel:()=>setReportEditing(false)}}/>;
   const body = (
       <div className={desk ? "flex flex-col gap-3" : "flex flex-col gap-4"}>
         <p className={textClass}>To: {testJob ? invoiceTestRecipient : pmEmail || "No property manager email"}</p>
@@ -289,6 +300,7 @@ export function InvoiceEmailReview({
           <p className="text-sm font-semibold">Attachments</p>
           <p className={textClass}>Tax Invoice: {invoiceNumber || "tax invoice"}.pdf</p>
           {canAddReport&&!reportDraft? action("Add service report",()=>void editReport(),Boolean(busy)):null}
+          {reportContext?.fieldDrafts?.length? <div className="text-sm text-slate-600">{reportContext.fieldOrigin? `Loaded attendance ${reportContext.fieldOrigin.attendanceDate} · revision ${reportContext.fieldOrigin.revision}`:"Separate report"}{action("Reload or choose attendance",()=>setReportChoosing(true),Boolean(busy))}</div>:null}
           {reportDraft? <>
             <p className={textClass}>Service report selected. Both PDFs must be reviewed before sending.</p>
             {action("Edit report",()=>void editReport(),Boolean(busy))}

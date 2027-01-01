@@ -326,3 +326,17 @@ test("A12 staff match choice is exact, revision-bound, durable through sync and 
   assert.deepEqual(await d.query("SELECT to_jsonb(j) AS j FROM platform.jobs j ORDER BY notion_id"),beforeJobs);
  }finally{await d.close()}
 });
+
+test("A9 admission permits only exact registered 076 field draft schema and refuses orphan or tampered storage",async()=>{
+ const d=await db();try{
+  const {N2_MIGRATION_ID,N2_MIGRATION_SHA256}=await import("@/lib/platform/cutover/n2-formal-schema");
+  const {FIELD_DRAFT_MIGRATION,FIELD_DRAFT_MIGRATION_SHA256}=await import("@/lib/platform/reports/plumbing/field-draft-schema");
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.n2_apply_approved='1'");await q(readFileSync(new URL("../db/migrations/"+N2_MIGRATION_ID,import.meta.url),"utf8"));await q("SELECT platform.register_schema_migration($1,$2,'fixture','synthetic')",[N2_MIGRATION_ID,N2_MIGRATION_SHA256])});
+  await runQueryTransaction(d.query,async q=>{await q("SET LOCAL oro.report_field_draft_apply_approved='1'");await q(readFileSync(new URL("../db/migrations/"+FIELD_DRAFT_MIGRATION,import.meta.url),"utf8"));});
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_076_ledger_mismatch"});
+  await d.query("SELECT platform.register_schema_migration($1,$2,'fixture','synthetic')",[FIELD_DRAFT_MIGRATION,FIELD_DRAFT_MIGRATION_SHA256]);
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:true});
+  await d.query("ALTER TABLE platform.job_report_drafts DROP CONSTRAINT report_field_payload_check");
+  assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_076_incomplete"});
+ }finally{await d.close()}
+});

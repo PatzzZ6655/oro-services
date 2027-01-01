@@ -5,9 +5,9 @@ import type { VerifiedInvoiceReportBundle } from "@/lib/platform/reports/plumbin
 
 export type PreparedReportPair = Extract<VerifiedInvoiceReportBundle,{ok:true}>;
 export function invoiceReportEmailReviewHash(input: {
-  pair: PreparedReportPair; business: Business; recipient: string; subject: string; text: string;
+  pair: PreparedReportPair; business: Business; recipient: string; subject: string; text: string; fieldOrigin?:{attendanceDate:string;revision:number};
 }): string {
-  return sha256Hex(canonicalJson({ pairReviewHash: input.pair.reviewHash, business: input.business, recipient: input.recipient.trim().toLowerCase(), subject: input.subject, text: input.text }));
+  return sha256Hex(canonicalJson({ pairReviewHash: input.pair.reviewHash, business: input.business, recipient: input.recipient.trim().toLowerCase(), subject: input.subject, text: input.text, ...(input.fieldOrigin?{fieldOrigin:input.fieldOrigin}:{}) }));
 }
 
 /** Caller must authenticate, revalidate the reviewed pair, confirm the email and

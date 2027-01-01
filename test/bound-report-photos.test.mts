@@ -28,7 +28,7 @@ test("report choices and bytes verify exact job folder, brand, and unambiguous b
  process.env.GOOGLE_CLIENT_ID="fixture";process.env.GOOGLE_CLIENT_SECRET="fixture";process.env.GOOGLE_DRIVE_REFRESH_TOKEN="fixture-token-only-no-live-access";
  try{
   const fixture=provider(),identity={business:"emporo" as const,jobId};
-  assert.deepEqual(await listBoundReportPhotoChoices(identity,fixture.fetchImpl),[{fileId,label:"Ground Floor / Bathroom / before"}]);
+  assert.deepEqual(await listBoundReportPhotoChoices(identity,fixture.fetchImpl),[{fileId,label:"Ground Floor / Bathroom / before",level:"Ground Floor",area:"Bathroom"}]);
   const loaded=await readBoundReportPhotos({...identity,fileIds:[fileId]},fixture.fetchImpl);
   assert.ok(loaded&&loaded.length===1);assert.deepEqual(Buffer.from(loaded[0].bytes),jpeg);assert.equal(loaded[0].side,"before");
   assert.ok(fixture.requests.every(r=>r.redirect==="error"&&(r.path.includes("oauth2.googleapis.com/token")?r.method==="POST":r.method==="GET")));
