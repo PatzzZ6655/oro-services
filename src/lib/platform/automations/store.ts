@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -5,6 +6,7 @@ import { automations } from "@/lib/platform/automations/catalog";
 import { assertShadowBranch } from "@/lib/platform/automations/types";
 
 export async function applyAutomationSchema(query: Query, sql?: string): Promise<void> {
+  if(await runtimeSchemaVerified(query,"automations"))return;
   const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/005_platform_automations.sql"), "utf8");
   const fields = readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8");
   const schedule = readFileSync(join(process.cwd(), "db/migrations/007_platform_schedule_fields.sql"), "utf8");

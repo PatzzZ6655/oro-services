@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -26,11 +27,13 @@ function day(value: string): string | null {
 }
 
 export async function applyPlatformSchema(query: Query, sql?: string): Promise<void> {
+  if(await runtimeSchemaVerified(query,"platform"))return;
   const source = sql ?? readFileSync(join(process.cwd(), "db/migrations/004_platform.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
 }
 
 export async function applyShadowFieldSchema(query: Query, sql?: string): Promise<void> {
+  if(await runtimeSchemaVerified(query,"shadowFields"))return;
   const source = sql ?? [
     readFileSync(join(process.cwd(), "db/migrations/006_platform_shadow_fields.sql"), "utf8"),
     readFileSync(join(process.cwd(), "db/migrations/007_platform_schedule_fields.sql"), "utf8"),

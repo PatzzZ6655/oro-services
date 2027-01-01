@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -61,6 +62,7 @@ function asRecord(row: Stored): IntroRecord | null {
 const columns = "job_id, business, status, subject, body, html, payload, to_address, message_id, queued_at";
 
 export async function ensureIntroSchema(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"intro"))return;
   const source = readFileSync(join(process.cwd(), "db/migrations/028_intro_emails.sql"), "utf8");
   for (const statement of sqlStatements(source)) await query(statement);
 }

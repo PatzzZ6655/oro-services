@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqlStatements, type Query } from "@/lib/jobs/queries";
@@ -88,6 +89,7 @@ function asPrice(row: PriceRow): PriceIndexRow | null {
 }
 
 export async function ensureLibrarySchema(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"library"))return;
   const files = [
     "db/migrations/044_notes_library_and_price_index.sql",
     "db/migrations/045_price_reference_stats.sql",

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { quoteFirstChosen } from "@/lib/jobs-app/job-details";
@@ -27,6 +28,7 @@ function compact(id: string): string {
 }
 
 async function ensure(query: Query): Promise<void> {
+  if(await runtimeSchemaVerified(query,"stepMarks"))return;
     for (const file of ["039_step_skips.sql", "040_quote_skip.sql", "041_flow_skips.sql"]) {
     const source = readFileSync(join(process.cwd(), "db/migrations", file), "utf8");
     for (const statement of sqlStatements(source)) {

@@ -1,3 +1,4 @@
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 import { neon } from "@neondatabase/serverless";
 import { bytesToBase64Url } from "@/lib/auth/session";
 import { databaseConnectionString } from "@/lib/jobs/connection";
@@ -83,7 +84,7 @@ async function openDriveGrantQuery(): Promise<{ query: Query } | null> {
 export async function saveDriveGrant(email: string, refreshToken: string): Promise<void> {
   const opened = await openDriveGrantQuery();
   if (!opened) throw new Error("The test database is not connected.");
-  await opened.query(grantSql);
+  if(!await runtimeSchemaVerified(opened.query,"driveGrant"))await opened.query(grantSql);
   const stored = await encryptDriveToken(refreshToken);
   await opened.query(
     `INSERT INTO platform.drive_grant (id, email, refresh_token) VALUES ($1, $2, $3)

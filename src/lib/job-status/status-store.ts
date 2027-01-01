@@ -1,4 +1,5 @@
 import "server-only";
+import {runtimeSchemaVerified} from "@/lib/platform/parallel/schema-ready";
 
 import { neon } from "@neondatabase/serverless";
 import { databaseConnectionString } from "@/lib/jobs/connection";
@@ -44,7 +45,7 @@ export async function statusDatabaseReady(): Promise<{ ok: true } | { ok: false;
 export async function savePlatformStatus(change: PlannedStatus, actor: string): Promise<{ ok: boolean; message: string }> {
   const opened = await openTestQuery();
   if (!opened.ok) return opened;
-  await opened.query(ensureSql);
+  if(!await runtimeSchemaVerified(opened.query,"status"))await opened.query(ensureSql);
   await opened.query(
     `UPDATE platform.jobs
      SET status = $2, status_raw = $2, status_main = $3, status_sub = $4
@@ -63,7 +64,7 @@ export async function savePlatformStatus(change: PlannedStatus, actor: string): 
 export async function latestHandStatus(jobId: string): Promise<{ from: string; to: string } | null> {
   const opened = await openTestQuery();
   if (!opened.ok) return null;
-  await opened.query(ensureSql);
+  if(!await runtimeSchemaVerified(opened.query,"status"))await opened.query(ensureSql);
   const rows = await opened.query<{ from_status: string | null; to_status: string | null }>(
     `SELECT from_status, to_status FROM platform.status_edits
      WHERE replace(job_id, '-', '') = replace($1, '-', '')
