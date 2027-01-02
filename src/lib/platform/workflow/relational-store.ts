@@ -58,6 +58,19 @@ export function createRelationalWorkflowStore(query:Query,attest:(tx:Query,scope
     const updated=await tx<{intent_id:string}>(`UPDATE workflow_rel.calendar_intent SET state='claimed',claimed_by=$6 WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND state='pending' AND visit_revision=$7 RETURNING intent_id`,[...args,intentId,visitId,claimRef,visitRevision]);
     return updated.length;
    },
+   readCalendarEvidence:async(intentId,visitId,visitRevision)=>{
+    const r=await tx<{intent_id:string;visit_id:string;visit_revision:number;action:CalendarIntent["action"];state:CalendarIntent["state"];claimed_by:string|null;evidence_ref:string|null;provider_event_id:string|null}>(`SELECT intent_id,visit_id,visit_revision,action,state,claimed_by,evidence_ref,provider_event_id FROM workflow_rel.calendar_intent WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND visit_revision=$6`,[...args,intentId,visitId,visitRevision]);
+    if(r.length>1)throw Error("Duplicate calendar evidence.");
+    const v=r[0];return v?{...scope,intentId:v.intent_id,visitId:v.visit_id,visitRevision:v.visit_revision,action:v.action,state:v.state,claimRef:s(v.claimed_by),evidenceRef:s(v.evidence_ref),providerEventId:s(v.provider_event_id)}:null;
+   },
+   writeCalendarEvidence:async(current,next)=>{
+    if(!sameCase(current,scope)||!sameCase(next,scope)||!["active","hold"].includes(row.wf_phase)||
+      current.intentId!==next.intentId||current.visitId!==next.visitId||current.visitRevision!==next.visitRevision||
+      current.claimRef!==next.claimRef||!current.claimRef||current.action!==next.action||
+      !["claimed","uncertain"].includes(current.state)||!["uncertain","confirmed"].includes(next.state))throw Error("Invalid calendar evidence transition.");
+    const updated=await tx<{intent_id:string}>(`UPDATE workflow_rel.calendar_intent SET state=$9,evidence_ref=$10,provider_event_id=$11 WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND visit_revision=$6 AND claimed_by=$7 AND state=$8 AND evidence_ref IS NULL AND provider_event_id IS NULL RETURNING intent_id`,[...args,current.intentId,current.visitId,current.visitRevision,current.claimRef,current.state,next.state,next.evidenceRef??null,next.providerEventId??null]);
+    return updated.length;
+   },
    save:async(next,receipt,calendar)=>{
     checkedCase(next,scope);
     if(saved||!sameCase(receipt,scope)||row.wf_phase!=="active"||next.revision!==facts.revision+1||receipt.caseRevision!==next.revision||!eq(next.items,facts.items))throw Error("Invalid relational command.");
