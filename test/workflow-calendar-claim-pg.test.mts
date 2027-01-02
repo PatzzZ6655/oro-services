@@ -10,6 +10,9 @@ import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
 import {executeVisitCommand,claimCalendarIntentInTransaction,type WorkflowActor,type VisitCommand,type CalendarIntent} from "@/lib/platform/workflow/authority";
 import {relationalWorkflowProof} from "./workflow-relational-store";
 import {recordCalendarEvidenceInTransaction} from "@/lib/platform/workflow/calendar-evidence";
+import {SyntheticCalendar,dispatchSyntheticCalendar,recoverSyntheticCalendar} from "./workflow-calendar-execution-harness";
+import {reserveCalendarDispatchInTransaction,readCalendarDispatchReservation} from "@/lib/platform/workflow/calendar-dispatch-reservation";
+import type {CalendarAdmission} from "@/lib/platform/workflow/calendar-dispatch-plan";
 
 const sha=(sql:string)=>createHash("sha256").update(sql).digest("hex");
 
@@ -143,6 +146,138 @@ test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker 
   await assert.rejects(recordCalendarEvidenceInTransaction(storeB,actor.scope,claim,{...observation,providerEventId:"other-event"}),/cannot be overwritten/);
   await assert.rejects(recordCalendarEvidenceInTransaction(storeB,actor.scope,claim,uncertainty),/cannot be overwritten/);
   await assert.rejects(db.query("UPDATE workflow_rel.calendar_intent SET state='pending',claimed_by=NULL,evidence_ref=NULL,provider_event_id=NULL WHERE job_id=$1",[jobId]),/immutable/);
+
+
+  // Synthetic provider + actual PG18 ledger: a response lost after mutation
+  // must not cause a duplicate appointment, even across workers and hold.
+  await db.query("UPDATE platform.jobs SET wf_phase='prepared',wf_authority_revision=4 WHERE notion_id=$1",[jobId]);
+  await db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=5 WHERE notion_id=$1",[jobId]);
+  const cmd=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({...command(intentId,expectedCaseRevision,change),expectedAuthorityRevision:5});
+  const visitId="visit-execute";
+  await executeVisitCommand(storeA,actor,cmd("add-execute",3,{kind:"add",visitId,itemIds:["work"],additionalReason:"second independent synthetic visit"}));
+  await executeVisitCommand(storeA,actor,cmd("access-execute",4,{kind:"record_access",visitId,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  const slot={date:"2027-01-05",time:"morning"};
+  await executeVisitCommand(storeA,actor,cmd("book-execute",5,{kind:"reschedule",visitId,expectedVisitRevision:1,...slot,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  const executionIntent:CalendarIntent={...actor.scope,intentId:"book-execute",visitId,visitRevision:2,action:"reconcile_slot",state:"pending"};
+  const provider=new SyntheticCalendar();
+  const otherVisitId="visit-claim";
+  const otherEventId=provider.eventId(actor.scope,otherVisitId);
+  provider.seed({...actor.scope,visitId:otherVisitId,eventId:otherEventId,revision:2,slot});
+  const distinctId=provider.eventId(actor.scope,visitId);
+  assert.notEqual(distinctId,otherEventId);
+  provider.failAfterWrite=true;
+  const dispatch=await Promise.allSettled([
+   dispatchSyntheticCalendar(storeA,provider,actor.scope,executionIntent,2,"execute-a",slot),
+   dispatchSyntheticCalendar(storeB,provider,actor.scope,executionIntent,2,"execute-b",slot),
+  ]);
+  assert.equal(dispatch.filter(x=>x.status==="fulfilled").length,1);
+  const winnerExecution=dispatch.find(x=>x.status==="fulfilled");
+  assert.equal(winnerExecution?.value.state,"uncertain");
+  const claimExecution=winnerExecution?.value.claimRef!;
+  assert.ok(claimExecution);
+  assert.equal(provider.writes,1);
+  assert.equal(provider.read(distinctId)?.revision,2);
+  assert.deepEqual(provider.read(otherEventId)?.slot,slot);
+  await assert.rejects(dispatchSyntheticCalendar(storeB,provider,actor.scope,executionIntent,2,"never-retry",slot),/cannot be claimed/);
+  assert.equal(provider.writes,1);
+  await db.query("UPDATE platform.jobs SET wf_phase='hold',wf_authority_revision=6 WHERE notion_id=$1",[jobId]);
+  provider.unavailable=true;
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,executionIntent,claimExecution,slot)).state,"uncertain");
+  provider.unavailable=false;
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,executionIntent,claimExecution,{...slot,time:"afternoon"})).state,"uncertain");
+  await assert.rejects(recoverSyntheticCalendar(storeB,provider,actor.scope,executionIntent,"other-claim",slot),/cannot be recorded/);
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,executionIntent,claimExecution,slot)).state,"confirmed");
+  assert.equal(provider.writes,1);
+  await db.query("UPDATE platform.jobs SET wf_phase='prepared',wf_authority_revision=7 WHERE notion_id=$1",[jobId]);
+  await db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=8 WHERE notion_id=$1",[jobId]);
+  const cmd8=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({...command(intentId,expectedCaseRevision,change),expectedAuthorityRevision:8});
+  const moved={date:"2027-01-06",time:"14:30"};
+  await executeVisitCommand(storeA,actor,cmd8("move-execute",6,{kind:"reschedule",visitId,expectedVisitRevision:2,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"moved"}));
+  const moveIntent:CalendarIntent={...executionIntent,intentId:"move-execute",visitRevision:3};
+  assert.equal((await dispatchSyntheticCalendar(storeA,provider,actor.scope,moveIntent,3,"move-claim",moved)).state,"confirmed");
+  assert.equal(provider.writes,2);
+  assert.deepEqual(provider.read(distinctId)?.slot,moved);
+  assert.deepEqual(provider.read(otherEventId)?.slot,slot);
+  await executeVisitCommand(storeA,actor,cmd8("cancel-execute",7,{kind:"cancel",visitId,expectedVisitRevision:3,reason:"cancelled"}));
+  const cancelIntent:CalendarIntent={...executionIntent,intentId:"cancel-execute",visitRevision:4,action:"remove_slot"};
+  provider.failAfterWrite=true;
+  assert.equal((await dispatchSyntheticCalendar(storeA,provider,actor.scope,cancelIntent,4,"cancel-claim")).state,"uncertain");
+  assert.equal(provider.writes,3);
+  provider.unavailable=true;
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,cancelIntent,"cancel-claim")).state,"uncertain");
+  provider.unavailable=false;
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,cancelIntent,"cancel-claim")).state,"confirmed");
+  assert.equal(provider.read(distinctId),null);
+  assert.deepEqual(provider.read(otherEventId)?.slot,slot);
+  assert.equal(provider.writes,3);
+
+  // Wrong ownership at the exact candidate ID never permits a mutation or
+  // acknowledgement; a hold before a new claim also prevents dispatch.
+  const collisionVisit="visit-collision";
+  await executeVisitCommand(storeA,actor,cmd8("add-collision",8,{kind:"add",visitId:collisionVisit,itemIds:["work"],additionalReason:"independent visit"}));
+  await executeVisitCommand(storeA,actor,cmd8("access-collision",9,{kind:"record_access",visitId:collisionVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd8("book-collision",10,{kind:"reschedule",visitId:collisionVisit,expectedVisitRevision:1,...slot,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  const collisionIntent:CalendarIntent={...executionIntent,intentId:"book-collision",visitId:collisionVisit};
+  const collisionId=provider.eventId(actor.scope,collisionVisit);
+  provider.seed({...actor.scope,legalEntityId:"emporo",visitId:collisionVisit,eventId:collisionId,revision:1,slot});
+  await db.query("UPDATE platform.jobs SET wf_phase='hold',wf_authority_revision=9 WHERE notion_id=$1",[jobId]);
+  await assert.rejects(dispatchSyntheticCalendar(storeA,provider,actor.scope,collisionIntent,2,"hold-denied",slot),/cannot be claimed/);
+  assert.equal(provider.writes,3);
+  await db.query("UPDATE platform.jobs SET wf_phase='prepared',wf_authority_revision=10 WHERE notion_id=$1",[jobId]);
+  await db.query("UPDATE platform.jobs SET wf_phase='active',wf_authority_revision=11 WHERE notion_id=$1",[jobId]);
+  assert.equal((await dispatchSyntheticCalendar(storeA,provider,actor.scope,collisionIntent,2,"collision-claim",slot)).state,"uncertain");
+  assert.equal((await recoverSyntheticCalendar(storeB,provider,actor.scope,collisionIntent,"collision-claim",slot)).state,"uncertain");
+  assert.equal(provider.read(collisionId)?.legalEntityId,"emporo");
+  assert.equal(provider.writes,3);
+
+  // Durable descriptor admission under the same physical transaction and lock.
+  const dispatchSql=readFileSync(new URL("../db/drafts/083-workflow-calendar-dispatch.sql",import.meta.url),"utf8");
+  await assert.rejects(db.query(dispatchSql),/approved isolated database/);
+  await runQueryTransaction(db.query,async q=>{
+   await q("SET LOCAL oro.workflow_calendar_dispatch_approved='1'");
+   await q(dispatchSql);
+  });
+  await db.query(`GRANT UPDATE(dispatch_plan,dispatch_sha256) ON workflow_rel.calendar_intent TO "${writer}"; GRANT SELECT(google_calendar_event_id) ON platform.jobs TO "${writer}"; GRANT SELECT(event_id) ON platform.job_visits TO "${writer}"`);
+  const cmd11=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({...command(intentId,expectedCaseRevision,change),expectedAuthorityRevision:11});
+  const durableVisit="visit-durable";
+  await executeVisitCommand(storeA,actor,cmd11("add-durable",11,{kind:"add",visitId:durableVisit,itemIds:["work"],additionalReason:"durable plan fixture"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-durable",12,{kind:"record_access",visitId:durableVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-durable",13,{kind:"reschedule",visitId:durableVisit,expectedVisitRevision:1,...slot,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  const durableIntent:CalendarIntent={...executionIntent,intentId:"book-durable",visitId:durableVisit};
+  const admission:CalendarAdmission={...actor.scope,visitId:durableVisit,calendarId:"isolated-calendar@example.test",ownership:"new_managed"};
+  const reserve=(store:typeof storeA,intentId:string,revision:number,claimRef:string,a=admission)=>reserveCalendarDispatchInTransaction(store,actor.scope,durableVisit,intentId,11,revision,claimRef,async()=>a);
+  await assert.rejects(claimCalendarIntentInTransaction(storeA,actor.scope,durableIntent,2,"old-claim"),/requires immutable dispatch plan/);
+  await assert.rejects(reserve(storeA,"book-durable",2,"historical",{...admission,ownership:"historical_review"}),/requires exact/);
+  const racePlan=await Promise.allSettled([reserve(storeA,"book-durable",2,"plan-a"),reserve(storeB,"book-durable",2,"plan-b")]);
+  assert.equal(racePlan.filter(x=>x.status==="fulfilled").length,1);
+  const reserved=racePlan.find(x=>x.status==="fulfilled")?.value!;
+  assert.ok(reserved);assert.equal(reserved.plan.operation,"insert");assert.match(reserved.plan.eventId!,/^[a-f0-9]{64}$/);
+  assert.deepEqual(await readCalendarDispatchReservation(storeB,actor.scope,durableVisit,"book-durable",reserved.claimRef),reserved);
+  await assert.rejects(readCalendarDispatchReservation(storeB,actor.scope,durableVisit,"book-durable","wrong-ref"),/denied/);
+  await assert.rejects(db.query("UPDATE workflow_rel.calendar_intent SET dispatch_sha256=$2 WHERE intent_id=$1",["book-durable","f".repeat(64)]),/immutable/);
+  const confirm=async(intentId:string,revision:number,claimRef:string,eventId?:string)=>recordCalendarEvidenceInTransaction(storeB,actor.scope,claimRef,{intentId,visitId:durableVisit,visitRevision:revision,state:"confirmed",evidenceRef:"fixture-"+intentId,providerEventId:eventId});
+  await assert.rejects(confirm("book-durable",2,reserved.claimRef,"wrong"),/wf_calendar_dispatch_shape/);
+  assert.equal((await confirm("book-durable",2,reserved.claimRef,reserved.plan.eventId!)).state,"confirmed");
+  await executeVisitCommand(storeA,actor,cmd11("move-durable",14,{kind:"reschedule",visitId:durableVisit,expectedVisitRevision:2,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"moved"}));
+  const movedPlan=await reserve(storeA,"move-durable",3,"move-durable-claim");
+  assert.equal(movedPlan.plan.operation,"update");
+  assert.equal(movedPlan.plan.eventId,reserved.plan.eventId);
+  await confirm("move-durable",3,movedPlan.claimRef,movedPlan.plan.eventId!);
+  await executeVisitCommand(storeA,actor,cmd11("withdraw-durable",15,{kind:"reschedule",visitId:durableVisit,expectedVisitRevision:3,...moved,agreed:false,reason:"needs new appointment"}));
+  const removePlan=await reserve(storeA,"withdraw-durable",4,"withdraw-durable-claim");
+  assert.equal(removePlan.plan.operation,"delete");
+  assert.equal(removePlan.plan.eventId,reserved.plan.eventId);
+  await confirm("withdraw-durable",4,removePlan.claimRef);
+  await executeVisitCommand(storeA,actor,cmd11("rebook-durable",16,{kind:"reschedule",visitId:durableVisit,expectedVisitRevision:4,date:"2027-01-07",time:"afternoon",agreed:true,appointmentEvidenceRef:"synthetic-rebook",reason:"rebooked"}));
+  const rebookPlan=await reserve(storeA,"rebook-durable",5,"rebook-durable-claim");
+  assert.equal(rebookPlan.plan.operation,"insert");assert.notEqual(rebookPlan.plan.eventId,reserved.plan.eventId);
+  await confirm("rebook-durable",5,rebookPlan.claimRef,rebookPlan.plan.eventId!);
+  await assert.rejects(readCalendarDispatchReservation(storeB,actor.scope,durableVisit,"book-durable",reserved.claimRef),/denied/);
+  const dbPlans=await db.query<{state:string;dispatch_plan:unknown;dispatch_sha256:string}>("SELECT state,dispatch_plan,dispatch_sha256 FROM workflow_rel.calendar_intent WHERE visit_id=$1 ORDER BY visit_revision",[durableVisit]);
+  assert.equal(dbPlans.length,4);assert.ok(dbPlans.every(r=>r.state==="confirmed"&&r.dispatch_plan&&r.dispatch_sha256));
+  await assert.rejects(db.query("DELETE FROM workflow_rel.calendar_intent WHERE intent_id='rebook-durable'"),/immutable/);
+  await assert.rejects(db.query("TRUNCATE workflow_rel.calendar_intent"),/immutable/);
+  await assert.rejects(db.query("INSERT INTO workflow_rel.calendar_intent(org_id,business,job_id,intent_id,visit_id,visit_revision,action,state,claimed_by) SELECT org_id,business,job_id,intent_id,visit_id,visit_revision,action,'claimed','fake' FROM workflow_rel.calendar_intent WHERE intent_id='rebook-durable'"),/requires pending state/);
 
  }finally{
   for(const pool of pools)await pool.end().catch(()=>undefined);

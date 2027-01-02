@@ -1,4 +1,5 @@
 import "server-only";
+import {calendarDispatchDigest,type CalendarDispatchPlan} from "./calendar-dispatch-plan";
 import type {Query} from "@/lib/jobs/queries";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
 import {assertN2CalendarJob} from "@/lib/platform/cutover/n2-runtime";
@@ -70,6 +71,22 @@ export function createRelationalWorkflowStore(query:Query,attest:(tx:Query,scope
       !["claimed","uncertain"].includes(current.state)||!["uncertain","confirmed"].includes(next.state))throw Error("Invalid calendar evidence transition.");
     const updated=await tx<{intent_id:string}>(`UPDATE workflow_rel.calendar_intent SET state=$9,evidence_ref=$10,provider_event_id=$11 WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND visit_revision=$6 AND claimed_by=$7 AND state=$8 AND evidence_ref IS NULL AND provider_event_id IS NULL RETURNING intent_id`,[...args,current.intentId,current.visitId,current.visitRevision,current.claimRef,current.state,next.state,next.evidenceRef??null,next.providerEventId??null]);
     return updated.length;
+   },
+   readCalendarDispatchRecords:async visitId=>(await tx<{intent_id:string;visit_id:string;visit_revision:number;action:CalendarIntent["action"];state:CalendarIntent["state"];claimed_by:string|null;evidence_ref:string|null;provider_event_id:string|null;dispatch_plan:CalendarDispatchPlan|null;dispatch_sha256:string|null}>(`SELECT intent_id,visit_id,visit_revision,action,state,claimed_by,evidence_ref,provider_event_id,dispatch_plan,dispatch_sha256 FROM workflow_rel.calendar_intent WHERE org_id=$1 AND business=$2 AND job_id=$3 AND visit_id=$4 ORDER BY visit_revision`,[...args,visitId])).map(v=>({intent:{...scope,intentId:v.intent_id,visitId:v.visit_id,visitRevision:v.visit_revision,action:v.action,state:v.state,claimRef:s(v.claimed_by),evidenceRef:s(v.evidence_ref),providerEventId:s(v.provider_event_id)},plan:v.dispatch_plan??undefined,planSha256:s(v.dispatch_sha256)})),
+   verifyNewCalendarVisit:async visitId=>{
+    // A native visit has an original central add receipt. Until a separate
+    // historical-event admission mechanism exists, any inherited provider
+    // pointer on the parent or its visits conservatively blocks the pilot.
+    const rows=await tx<{native:boolean;clean:boolean}>(`SELECT EXISTS(SELECT 1 FROM workflow_rel.receipt WHERE org_id=$1 AND business=$2 AND job_id=$3 AND visit_id=$4 AND visit_revision=0) native,
+      EXISTS(SELECT 1 FROM platform.jobs WHERE wf_org=$1 AND business=$2 AND notion_id=$3 AND coalesce(trim(google_calendar_event_id),'')='') AND NOT EXISTS(SELECT 1 FROM platform.job_visits WHERE job_id=$3 AND coalesce(trim(event_id),'')<>'') clean`,[...args,visitId]);
+    return rows.length===1&&rows[0]?.native===true&&rows[0]?.clean===true;
+   },
+   reserveCalendarDispatch:async(intent,claimRef,plan,sha256)=>{
+    if(row.wf_phase!=="active"||!sameCase(intent,scope)||!sameCase(plan,scope)||intent.state!=="pending"||
+      intent.intentId!==plan.intentId||intent.visitId!==plan.visitId||intent.visitRevision!==plan.visitRevision||
+      !claimRef||calendarDispatchDigest(plan)!==sha256)throw Error("Invalid calendar dispatch reservation.");
+    const rows=await tx<{intent_id:string}>(`UPDATE workflow_rel.calendar_intent SET state='claimed',claimed_by=$7,dispatch_plan=$8::jsonb,dispatch_sha256=$9 WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND visit_revision=$6 AND state='pending' AND dispatch_plan IS NULL AND dispatch_sha256 IS NULL RETURNING intent_id`,[...args,intent.intentId,intent.visitId,intent.visitRevision,claimRef,JSON.stringify(plan),sha256]);
+    return rows.length;
    },
    save:async(next,receipt,calendar)=>{
     checkedCase(next,scope);
