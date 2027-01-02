@@ -44,7 +44,13 @@ test("practical isolated workflow: multi-job, cross-company, visits, fence, stal
   const writer="wf_writer_"+suffix;
   const roles:string[]=[];
   const pools=new Map<string,pg.Pool>();
+  const previousAllowedEmails=process.env.JOBS_ALLOWED_EMAILS;
+  const previousSessionSecret=process.env.JOBS_SESSION_SECRET;
   try{
+    // The actor gate is exercised before cookie creation. Pin the entire
+    // fixture environment up front; never depend on the developer shell.
+    process.env.JOBS_ALLOWED_EMAILS="fixture.staff@example.test,fixture.other@example.test";
+    process.env.JOBS_SESSION_SECRET="isolated-fixture-secret";
     await applyN2AndWorkflow(db);
     const emoroA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
     const emoroSameAddr="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2";
@@ -206,8 +212,6 @@ test("practical isolated workflow: multi-job, cross-company, visits, fence, stal
     },{orgId:"oro",legalEntityId:"emoro",jobId:emoroA});
     assert.equal(reportPending.next,"review_report");
 
-    process.env.JOBS_SESSION_SECRET="isolated-fixture-secret";
-    process.env.JOBS_ALLOWED_EMAILS="fixture.staff@example.test,fixture.other@example.test";
     const cookie=JOBS_COOKIE+"="+await signJobsSession("fixture.staff@example.test");
     const post=createWorkflowSchedulePost({
       storeForActor:a=>relationalWorkflowProof(writerQuery,writer,async(tx,scope)=>{await attestWorkflowActor(tx,a,scope)}),
@@ -227,6 +231,8 @@ test("practical isolated workflow: multi-job, cross-company, visits, fence, stal
     assert.equal(workflowWriterUrl({PLATFORM_WORKFLOW_RUNTIME_ENABLED:"1",PLATFORM_WORKFLOW_LEGACY_FENCE_REQUIRED:"1",WORKFLOW_DATABASE_URL:db.url}),null);
     assert.deepEqual(await Promise.all(["invoices","quotes"].map(table=>db.query(`SELECT * FROM platform.${table} ORDER BY 1`))),financialBefore);
   }finally{
+    if(previousAllowedEmails===undefined)delete process.env.JOBS_ALLOWED_EMAILS;else process.env.JOBS_ALLOWED_EMAILS=previousAllowedEmails;
+    if(previousSessionSecret===undefined)delete process.env.JOBS_SESSION_SECRET;else process.env.JOBS_SESSION_SECRET=previousSessionSecret;
     for(const p of pools.values())await p.end().catch(()=>undefined);
     await db.close();
     const cleanup=new pg.Client({connectionString:isolatedPgUrl()});
