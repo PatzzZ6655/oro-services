@@ -1,4 +1,7 @@
 import {reviewedFixtureSql,fixtureRoleSql} from "./provider-admission-fixture";
+import {previewManualCalendar,calendarApprovalValidator} from "@/lib/platform/integrations/manual-calendar-preview";
+import {prepareApprovedArchiveLedger,archiveCandidateDigest} from "@/lib/platform/integrations/manual-archive-ledger";
+import {sealManualProviderApproval,type ManualProviderApproval} from "@/lib/platform/integrations/manual-provider-approval";
 import {attestIsolatedProviderPrincipal} from "@/lib/platform/integrations/provider-admission";
 import {archiveLedger} from "@/lib/platform/sweep/archive-ledger";
 import {archiveManifestHash,shaArchiveBytes,type ArchiveManifest} from "@/lib/platform/sweep/archive-contract";
@@ -18,12 +21,12 @@ import {SyntheticCalendar,dispatchSyntheticCalendar,recoverSyntheticCalendar} fr
 import {reserveCalendarDispatchInTransaction,readCalendarDispatchReservation} from "@/lib/platform/workflow/calendar-dispatch-reservation";
 import type {CalendarAdmission} from "@/lib/platform/workflow/calendar-dispatch-plan";
 
-import {dispatchCalendarPilot,recoverCalendarPilot} from "@/lib/platform/workflow/calendar-pilot-http";
+import {dispatchCalendarPilot,recoverCalendarPilot,dispatchManagedCalendar,recoverManagedCalendar} from "@/lib/platform/workflow/calendar-pilot-http";
 import {FakeCalendarHttp} from "./workflow-calendar-http-fixture";
 
 const sha=(sql:string)=>createHash("sha256").update(sql).digest("hex");
 
-test("PG18 calendar claim is atomic; independent scoped provider principals deny drift and cross-company writes",async()=>{
+test("PG18 atomic calendar claim and manual provider review with scoped real roles",async()=>{
  const db=await openIsolatedPg({lifecycle:false,migrations:["007_platform_schedule_fields.sql","019_platform_job_times.sql","071_a11_link_persistence.sql","054_job_step_log.sql","063_schema_migration_ledger.sql"]});
  const suffix=db.schema.slice(3);
  const writer="wf_writer_"+suffix;
@@ -306,6 +309,22 @@ test("PG18 calendar claim is atomic; independent scoped provider principals deny
   await assert.rejects(aq("INSERT INTO platform.archive_scope_acl VALUES(current_user,'fixture-org','emporo','fixture-scope')"),/permission denied/);
   await assert.rejects(aq('SELECT notion_id FROM platform.jobs'),/permission denied/);
   assert.equal(await ledger.reserve(m,approval(m)),false);
+  const manualManifest:ArchiveManifest={...m,sourceObjectId:'manual-source',targetObjectId:'manual-copy',sha256:shaArchiveBytes(new TextEncoder().encode('manual-fixture')),sizeBytes:14};
+  const secret='fixture-only-manual-provider-secret-long';let clock=1800000000000;
+  const expectation:ManualProviderApproval={lane:'archive',action:'execute',actor:'fixture.staff@example.test',orgId:m.orgId,legalEntityId:m.legalEntityId,scopeId:m.scopeId,candidateSha256:archiveCandidateDigest(manualManifest,false)};
+  const approved=sealManualProviderApproval(expectation,secret,clock);
+  const input={query:queryFor(apPool),manifest:manualManifest,actor:expectation.actor,sensitiveConfirmed:false,token:approved,secret,attest:(tx:Query)=>attestIsolatedProviderPrincipal(tx,'archive',archiver),now:()=>clock};
+  await assert.rejects(prepareApprovedArchiveLedger({...input,manifest:{...manualManifest,targetObjectId:'other-copy'}}),/denied/);
+  const prepared=await prepareApprovedArchiveLedger(input);
+  await assert.rejects(prepared.ledger.append(archiveManifestHash(manualManifest),{state:'unknown',objectId:null,verifiedSha:null}),/denied/);
+  assert.equal(await prepared.ledger.reserve(manualManifest,prepared.approval),true);
+  assert.equal(await prepared.ledger.reserve(manualManifest,prepared.approval),false);
+  clock+=300001; // evidence remains appendable after the single approved attempt has been claimed
+  await prepared.ledger.append(archiveManifestHash(manualManifest),{state:'copied',objectId:manualManifest.targetObjectId,verifiedSha:null});
+  await prepared.ledger.append(archiveManifestHash(manualManifest),{state:'verified',objectId:manualManifest.targetObjectId,verifiedSha:manualManifest.sha256});
+  await prepared.ledger.append(archiveManifestHash(manualManifest),{state:'registered',objectId:manualManifest.targetObjectId,verifiedSha:manualManifest.sha256});
+  await assert.rejects(prepareApprovedArchiveLedger(input),/denied/);
+
   const dispUrl=new URL(db.url);dispUrl.username=dispatcher;dispUrl.password=dp;
   const makeDisp=()=>{const pool=new pg.Pool({connectionString:dispUrl.href,max:2});pool.on("error",()=>undefined);pools.push(pool);return pool;};
   const dispPoolA=makeDisp(),dispPoolB=makeDisp();
@@ -336,9 +355,18 @@ test("PG18 calendar claim is atomic; independent scoped provider principals deny
   const durableIntent:CalendarIntent={...executionIntent,intentId:"book-durable",visitId:durableVisit};
   const admission:CalendarAdmission={...actor.scope,visitId:durableVisit,calendarId:"isolated-calendar@group.calendar.google.com",ownership:"new_managed"};
   const reserve=(store:typeof storeA,intentId:string,revision:number,claimRef:string,a=admission)=>reserveCalendarDispatchInTransaction(store,actor.scope,durableVisit,intentId,11,revision,claimRef,async()=>a);
+  const preview=await previewManualCalendar(dispA,actor.scope,durableVisit,'book-durable',11,2,async()=>admission);
+  assert.equal((await db.query<{state:string}>("SELECT state FROM workflow_rel.calendar_intent WHERE intent_id='book-durable'"))[0]?.state,'pending');
+  const expectedManual:ManualProviderApproval={lane:'calendar',action:'execute',actor:actor.actorId,orgId:actor.scope.orgId,legalEntityId:actor.scope.legalEntityId,scopeId:actor.scope.jobId,candidateSha256:preview.candidateSha256};
+  const approvalTime=1800000000000,approvalToken=sealManualProviderApproval(expectedManual,secret,approvalTime);
+  const guard=calendarApprovalValidator({actor:actor.actorId,scope:actor.scope,authorityRevision:11,approvedCandidateSha256:preview.candidateSha256,token:approvalToken,secret,now:()=>approvalTime+1});
+  const wrongGuard=calendarApprovalValidator({actor:actor.actorId,scope:actor.scope,authorityRevision:11,approvedCandidateSha256:'f'.repeat(64),token:approvalToken,secret,now:()=>approvalTime+1});
+  await assert.rejects(reserveCalendarDispatchInTransaction(dispA,actor.scope,durableVisit,'book-durable',11,2,'bad-approval',async()=>admission,wrongGuard),/denied/);
+  assert.equal((await db.query<{state:string}>("SELECT state FROM workflow_rel.calendar_intent WHERE intent_id='book-durable'"))[0]?.state,'pending');
+
   await assert.rejects(claimCalendarIntentInTransaction(dispA,actor.scope,durableIntent,2,"old-claim"),/requires immutable dispatch plan/);
   await assert.rejects(reserve(dispA,"book-durable",2,"historical",{...admission,ownership:"historical_review"}),/requires exact/);
-  const racePlan=await Promise.allSettled([reserve(dispA,"book-durable",2,"plan-a"),reserve(dispB,"book-durable",2,"plan-b")]);
+  const racePlan=await Promise.allSettled([reserveCalendarDispatchInTransaction(dispA,actor.scope,durableVisit,"book-durable",11,2,"plan-a",async()=>admission,guard),reserveCalendarDispatchInTransaction(dispB,actor.scope,durableVisit,"book-durable",11,2,"plan-b",async()=>admission,guard)]);
   assert.equal(racePlan.filter(x=>x.status==="fulfilled").length,1);
   const reserved=racePlan.find(x=>x.status==="fulfilled")?.value!;
   assert.ok(reserved);assert.equal(reserved.plan.operation,"insert");assert.match(reserved.plan.eventId!,/^[a-f0-9]{64}$/);
@@ -419,6 +447,24 @@ test("PG18 calendar claim is atomic; independent scoped provider principals deny
   await assert.rejects(dispatchCalendarPilot(w("move-window",4,"window-move-again"),http.transport));
   assert.equal((await recoverCalendarPilot(w("move-window",4,"window-move"),http.transport)).state,"uncertain");
   assert.deepEqual(http.writes,["POST","PUT","DELETE","POST"]);
+  // Separate managed profile, a new native visit, exact address and signed review.
+  const managed=new FakeCalendarHttp();managed.managed=true;
+  const managedVisit="visit-managed";
+  await executeVisitCommand(storeA,actor,cmd11("add-managed",27,{kind:"add",visitId:managedVisit,itemIds:["work"],additionalReason:"managed profile fixture"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-managed",28,{kind:"record_access",visitId:managedVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-managed",29,{kind:"reschedule",visitId:managedVisit,expectedVisitRevision:1,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  let address="123 Fixture Road";const ma=()=>({...admission,visitId:managedVisit,presentation:{address}});
+  const manualPreview=await previewManualCalendar(dispA,actor.scope,managedVisit,"book-managed",11,2,async()=>ma());
+  const me:ManualProviderApproval={lane:'calendar',action:'execute',actor:actor.actorId,orgId:actor.scope.orgId,legalEntityId:actor.scope.legalEntityId,scopeId:actor.scope.jobId,candidateSha256:manualPreview.candidateSha256};
+  const signed=sealManualProviderApproval(me,secret,approvalTime);
+  const mr={store:dispA,scope:actor.scope,visitId:managedVisit,intentId:"book-managed",claimRef:"managed-book",visitRevision:2,authorityRevision:11,resolveAdmission:async()=>ma(),previewPlan:manualPreview.plan,actor:actor.actorId,approvedCandidateSha256:manualPreview.candidateSha256,token:signed,approvalSecret:secret,now:()=>approvalTime+100};
+  await assert.rejects(dispatchCalendarPilot(mr,managed.transport),/refused/); // synthetic adapter cannot admit managed metadata
+  address="Different Fixture Road";await assert.rejects(dispatchManagedCalendar(mr,managed.managedTransport),/denied/);
+  address="123 Fixture Road";assert.equal(managed.writes.length,0);
+  assert.equal((await dispatchManagedCalendar(mr,managed.managedTransport)).state,"confirmed");
+  assert.deepEqual(managed.writes,["POST"]);assert.equal([...managed.events.values()][0]?.location,address);
+  await assert.rejects(dispatchManagedCalendar(mr,managed.managedTransport),/requires exact|denied/);
+  assert.deepEqual(managed.writes,["POST"]);
 
  }finally{
   for(const pool of pools)await pool.end().catch(()=>undefined);

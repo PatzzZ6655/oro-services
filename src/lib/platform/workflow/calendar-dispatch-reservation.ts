@@ -34,11 +34,11 @@ export async function reserveCalendarDispatchInTransaction(
 /** Load only an existing exact claim in active/held state for read-only
  * reconciliation. It deliberately cannot reserve or initiate a mutation. */
 export async function readCalendarDispatchReservation(
- store:WorkflowTransactionStore,scope:CaseIdentity,visitId:string,intentId:string,claimRef:string
+ store:WorkflowTransactionStore,scope:CaseIdentity,visitId:string,intentId:string,claimRef:string,expectedAuthorityRevision?:number
 ):Promise<CalendarDispatchReservation>{
  return store.withLockedCase(scope,async tx=>{
   if(tx.authority.kind!=="verified"||!sameCase(scope,tx.authority.authority)||
-    !["active","hold"].includes(tx.authority.authority.phase)||!tx.readCalendarDispatchRecords)throw failed();
+    !["active","hold"].includes(tx.authority.authority.phase)||expectedAuthorityRevision!==undefined&&tx.authority.authority.revision!==expectedAuthorityRevision||!tx.readCalendarDispatchRecords)throw failed();
   checkedCase(tx.facts,scope);
   const visit=tx.facts.visits.find(v=>v.id===visitId);
   const records=await tx.readCalendarDispatchRecords(visitId);

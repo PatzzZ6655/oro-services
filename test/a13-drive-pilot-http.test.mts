@@ -1,7 +1,8 @@
+import {archiveManifestHash,shaArchiveBytes,type ArchiveManifest} from "@/lib/platform/sweep/archive-contract";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {createDrivePilotHttp} from "@/lib/platform/sweep/drive-pilot-http";
-import type {DrivePilotPolicy,DrivePilotTransport} from "@/lib/platform/sweep/drive-pilot";
+import {createDrivePilotHttp,createManagedDriveHttp} from "@/lib/platform/sweep/drive-pilot-http";
+import type {DrivePilotPolicy,DrivePilotTransport,ManagedDrivePolicy} from "@/lib/platform/sweep/drive-pilot";
 
 const policy:DrivePilotPolicy={orgId:"synthetic",legalEntityId:"demo",scopeId:"pilot",accountId:"owner-id",accountRootId:"root-id",rootMarker:"a".repeat(64),testRootId:"test-id",sourceFolderId:"source-folder",targetFolderId:"target-folder",sourceObjectId:"source-id"};
 const target="target-generated";
@@ -71,4 +72,18 @@ test("per-file transport rejects both My Drive root alias and resolved parent id
   await assert.rejects(f.transport({method:"GET",path:"/drive/v3/files/"+id+"/permissions?"+new URLSearchParams({fields:"nextPageToken,permissions(id,type,role,deleted,allowFileDiscovery)",pageSize:"100"})}));
  }
  assert.equal(f.called.length,0);
+});
+
+test("managed preview has no POST; approved execution pins preallocated ID, bytes, filename and manifest across requests",async()=>{
+ const f=fixture(),managed:ManagedDrivePolicy={...policy,managedRootId:policy.testRootId,legalEntityId:"emoro"};
+ const m:ArchiveManifest={orgId:managed.orgId,legalEntityId:managed.legalEntityId,scopeId:managed.scopeId,sourceAccountId:managed.accountId,sourceObjectId:managed.sourceObjectId,sourceRevision:"rev1",sha256:shaArchiveBytes(new TextEncoder().encode("synthetic")),sizeBytes:9,targetAccountId:managed.accountId,targetRootId:managed.managedRootId,targetFolderId:managed.targetFolderId,targetObjectId:target,mimeType:"text/plain",sharingSha256:"a".repeat(64),sourceFilename:"source.txt",filename:"synthetic.txt",sensitive:false};
+ const preview=createManagedDriveHttp({policy:managed,accessToken:"fixture-only",fetchImpl:f.fetchImpl,mode:"preview"});
+ await preview(idsRequest);await assert.rejects(preview(post({appProperties:{a13Manifest:archiveManifestHash(m)}})));
+ const exec=createManagedDriveHttp({policy:managed,accessToken:"fixture-only",fetchImpl:f.fetchImpl,mode:"execute",approvedManifest:m});
+ await assert.rejects(exec(idsRequest));await assert.rejects(exec(post({appProperties:{a13Manifest:"a".repeat(64)}})));
+ await assert.rejects(exec(post({name:"different.txt",appProperties:{a13Manifest:archiveManifestHash(m)}})));
+ const valid=post({appProperties:{a13Manifest:archiveManifestHash(m)}});const wrong={...valid,body:Buffer.from(Buffer.from(valid.body!).toString().replace("\r\nsynthetic\r\n","\r\nwrongdata\r\n"))};
+ await assert.rejects(exec(wrong));await exec(valid);await assert.rejects(exec(valid));
+ const recovery=createManagedDriveHttp({policy:managed,accessToken:"fixture-only",fetchImpl:f.fetchImpl,mode:"recover",approvedManifest:m});await assert.rejects(recovery(valid));
+ assert.equal(f.called.filter(x=>x.request.method==="POST").length,1);
 });

@@ -1,4 +1,5 @@
-import type { DrivePilotPolicy, DrivePilotTransport } from "./drive-pilot";
+import {archiveManifestHash,shaArchiveBytes,type ArchiveManifest} from "./archive-contract";
+import type { DrivePilotPolicy, DrivePilotTransport, ManagedDrivePolicy } from "./drive-pilot";
 import { archiveFilenameAllowed, isSensitiveDocument } from "./redact";
 
 // A single synthetic, privately owned Drive pilot. No credentials, OAuth flow,
@@ -40,7 +41,7 @@ async function boundedBody(response: Response, limit: number): Promise<Uint8Arra
   for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.byteLength;}
   return out;
 }
-function verifyMultipart(body: Uint8Array | undefined, contentType: string | undefined, policy:DrivePilotPolicy, targetId:string): void {
+function verifyMultipart(body: Uint8Array | undefined, contentType: string | undefined, policy:DrivePilotPolicy, targetId:string,approved?:ArchiveManifest): void {
   const boundary=/^multipart\/related; boundary=(oro-a13-[a-f0-9]{36})$/.exec(contentType??"")?.[1];
   if (!boundary || !(body instanceof Uint8Array) || body.byteLength>maxBytes+16*1024) throw fail();
   const b=Buffer.from(body);
@@ -63,13 +64,15 @@ function verifyMultipart(body: Uint8Array | undefined, contentType: string | und
   if(!b.subarray(start,start+header.length).equals(header))throw fail();
   const payload=b.subarray(start+header.length,b.length-end.length);
   if(payload.length===0||payload.length>maxBytes||payload.includes(Buffer.from(`\r\n--${boundary}`)))throw fail();
+  if(approved&&(meta.name!==approved.filename||meta.mimeType!==approved.mimeType||props.a13Manifest!==archiveManifestHash(approved)||payload.length!==approved.sizeBytes||shaArchiveBytes(payload)!==approved.sha256))throw fail();
 }
-export function createDrivePilotHttp(input:{
+function createBoundDriveHttp(input:{
   policy:DrivePilotPolicy;
   accessToken: string;
   // An already-reserved target may be inspected only; it cannot be created.
   recoveryTargetId?: string;
   fetchImpl?: typeof fetch;
+  previewOnly?:boolean; approvedManifest?:ArchiveManifest;
 }):DrivePilotTransport {
   const p=Object.freeze({...input.policy});
   const ids=[p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,p.sourceObjectId];
@@ -78,7 +81,7 @@ export function createDrivePilotHttp(input:{
   const token=input.accessToken;
   const requestFetch=input.fetchImpl??fetch;
   const recovery=input.recoveryTargetId!==undefined;
-  let target=input.recoveryTargetId;
+  let target=input.recoveryTargetId??input.approvedManifest?.targetObjectId;
   if(target!==undefined&&(!idShape.test(target)||ids.includes(target)||target==="root"||target==="generateIds"))throw fail();
   let idRequested=false, postAttempted=false;
   return async request=>{
@@ -106,9 +109,9 @@ export function createDrivePilotHttp(input:{
         }else if(!exactParams(url,{fields:metadataFields}))throw fail();
       }
     }else if(request.method==="POST"){
-      if(recovery||!target||postAttempted||path!=="/upload/drive/v3/files"||
+      if(recovery||input.previewOnly||!target||postAttempted||path!=="/upload/drive/v3/files"||
           !exactParams(url,{uploadType:"multipart",fields:"id",ignoreDefaultVisibility:"true"}))throw fail();
-      verifyMultipart(request.body,request.contentType,p,target);
+      verifyMultipart(request.body,request.contentType,p,target,input.approvedManifest);
       // Consume the only attempt even on timeout or an ambiguous provider result.
       postAttempted=true;
     }else throw fail();
@@ -129,4 +132,17 @@ export function createDrivePilotHttp(input:{
     }
     return {status:response.status,json};
   };
+}
+
+/** Existing synthetic transport keeps its original one-shot restrictions. */
+export function createDrivePilotHttp(input:{policy:DrivePilotPolicy;accessToken:string;recoveryTargetId?:string;fetchImpl?:typeof fetch}){return createBoundDriveHttp(input);}
+/** Managed preview cannot POST. A separate reviewed execution/recovery uses the
+ * exact preallocated ID and complete signed manifest, not a browser-supplied ID.
+ * Caller must check approval and reserve in durable ledger before invoking create. */
+export function createManagedDriveHttp(input:{policy:ManagedDrivePolicy;accessToken:string;fetchImpl:typeof fetch;mode:"preview"}|{policy:ManagedDrivePolicy;accessToken:string;fetchImpl:typeof fetch;mode:"execute"|"recover";approvedManifest:ArchiveManifest}){
+ const {managedRootId,...rest}=input.policy;const policy={...rest,testRootId:managedRootId};
+ if(input.mode==="preview")return createBoundDriveHttp({policy,accessToken:input.accessToken,fetchImpl:input.fetchImpl,previewOnly:true});
+ const m=Object.freeze({...input.approvedManifest});
+ if(m.orgId!==policy.orgId||m.legalEntityId!==policy.legalEntityId||m.scopeId!==policy.scopeId||m.sourceAccountId!==policy.accountId||m.targetAccountId!==policy.accountId||m.sourceObjectId!==policy.sourceObjectId||m.targetRootId!==managedRootId||m.targetFolderId!==policy.targetFolderId||m.sensitive!==false||typeof input.fetchImpl!=="function")throw fail();
+ return createBoundDriveHttp({policy,accessToken:input.accessToken,fetchImpl:input.fetchImpl,...(input.mode==="recover"?{recoveryTargetId:m.targetObjectId}:{approvedManifest:m})});
 }
