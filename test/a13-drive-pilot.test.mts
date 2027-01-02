@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDrivePilot, type DrivePilotPolicy, type DrivePilotTransport } from "@/lib/platform/sweep/drive-pilot";
+import {createDrivePilotHttp} from "@/lib/platform/sweep/drive-pilot-http";
 import { archiveOnce, archiveManifestHash, shaArchiveBytes, inspectHeldArchive, type ArchiveCopy, type ArchiveManifest, type ArchiveEvent, type ArchiveLedger } from "@/lib/platform/sweep/archive-contract";
 
 const bytes=new TextEncoder().encode("synthetic test contents only");
@@ -32,7 +33,7 @@ function fake(){
   if(u.pathname==="/drive/v3/files/root")return {status:200,json:metadata.get(policy.accountRootId)};
   const parts=u.pathname.split("/");const objectId=parts[4];if(!objectId || !metadata.has(objectId))return {status:404};
   if(parts[5]==="permissions")return {status:200,json:{permissions:permissions.get(objectId)??own}};
-  if(parts[5]==="revisions"){const actual=metadata.get(objectId);if(parts[6]!==actual?.headRevisionId || u.searchParams.get("alt")!=="media")return {status:404};return {status:200,bytes:objectId===policy.sourceObjectId?new Uint8Array(sourceByte):new Uint8Array(copyByte)};}
+  if(parts.length===5 && u.searchParams.get("alt")==="media")return {status:200,bytes:objectId===policy.sourceObjectId?new Uint8Array(sourceByte):new Uint8Array(copyByte)};
   if(parts.length===5)return {status:200,json:structuredClone(metadata.get(objectId))};
   throw Error("unexpected endpoint");
  };
@@ -44,7 +45,7 @@ function run(f:Awaited<ReturnType<typeof setup>>){return archiveOnce({manifest:f
 test("mock Drive pilot uses actual account, private ancestry, generated ID, exact binary revision and one create; original remains",async()=>{
  const f=await setup();assert.equal(await run(f),"registered");assert.equal(f.postCount(),1);assert.deepEqual(f.events.map(e=>e.state),["copied","verified","registered"]);
  assert.equal(f.metadata.get(policy.sourceObjectId)?.headRevisionId,"source-rev-1");assert.ok(f.metadata.has(targetObjectId));assert.equal(await run(f),"already_reserved");assert.equal(f.postCount(),1);
- assert.ok(f.calls.some(c=>c.path.includes(`/files/${policy.sourceObjectId}/revisions/source-rev-1?`)));assert.ok(f.calls.some(c=>c.path.includes(`/files/${targetObjectId}/revisions/copy-rev-1?`)));assert.ok(f.calls.every(c=>c.method==="GET"||c.method==="POST"));
+ assert.ok(f.calls.some(c=>c.path.includes(`/files/${policy.sourceObjectId}?alt=media`)));assert.ok(f.calls.some(c=>c.path.includes(`/files/${targetObjectId}?alt=media`)));assert.ok(f.calls.every(c=>c.method==="GET"||c.method==="POST"));
 });
 test("wrong account, shared parent, unexpected parent or grant prevents any copy",async()=>{
  for(const alter of [(f:Awaited<ReturnType<typeof setup>>)=>f.setAccount("different"),(f:Awaited<ReturnType<typeof setup>>)=>f.metadata.get(policy.testRootId)!.shared=true,(f:Awaited<ReturnType<typeof setup>>)=>f.metadata.get(policy.targetFolderId)!.parents=["wrong"],(f:Awaited<ReturnType<typeof setup>>)=>f.permissions.set(policy.testRootId,[{id:policy.accountId,type:"user",role:"owner"},{type:"anyone",role:"reader"}])]){
@@ -97,7 +98,7 @@ test("rename during copy readback stays held and does not register or upload aga
  const provider=createDrivePilot(async request=>{
   const response=await f.transport(request);
   const path=new URL(request.path,"https://mock.invalid").pathname;
-  if(request.method==="GET" && path===`/drive/v3/files/${targetObjectId}/revisions/copy-rev-1`) f.metadata.get(policy.sourceObjectId)!.name="passport.txt";
+  if(request.method==="GET" && path===`/drive/v3/files/${targetObjectId}` && new URL(request.path,"https://mock.invalid").searchParams.get("alt")==="media") f.metadata.get(policy.sourceObjectId)!.name="passport.txt";
   return response;
  },policy);
  const result=await archiveOnce({manifest:f.m,approval:f.approval,verifiedTarget:f.target,ledger:f.ledger,provider});
@@ -121,9 +122,57 @@ test("rename during read-only recovery stays held and does not upload",async()=>
  const provider=createDrivePilot(async request=>{
   const response=await f.transport(request);
   const path=new URL(request.path,"https://mock.invalid").pathname;
-  if(request.method==="GET" && path===`/drive/v3/files/${targetObjectId}/revisions/copy-rev-1`) f.metadata.get(policy.sourceObjectId)!.name="passport.txt";
+  if(request.method==="GET" && path===`/drive/v3/files/${targetObjectId}` && new URL(request.path,"https://mock.invalid").searchParams.get("alt")==="media") f.metadata.get(policy.sourceObjectId)!.name="passport.txt";
   return response;
  },policy);
  assert.equal(await inspectHeldArchive({manifest:f.m,reservationHash:archiveManifestHash(f.m),verifiedTarget:f.target,provider}),"held");
  assert.equal(f.postCount(),1);
+});
+
+test("current head changed during binary read is blocked without pinning older revision", async()=>{
+ const f=await setup();
+ const wrapped=createDrivePilot(async request=>{
+  const response=await f.transport(request);
+  const u=new URL(request.path,"https://mock.invalid");
+  if(u.pathname===`/drive/v3/files/${policy.sourceObjectId}`&&u.searchParams.get("alt")==="media")f.metadata.get(policy.sourceObjectId)!.headRevisionId="source-rev-2";
+  return response;
+ },policy);
+ assert.equal(await archiveOnce({manifest:f.m,approval:f.approval,verifiedTarget:f.target,ledger:f.ledger,provider:wrapped}),"blocked");
+ assert.equal(f.postCount(),0);
+ assert.ok(f.calls.every(c=>!c.path.includes("/revisions/")));
+});
+test("copy current head changes during readback; never registers or repeats creation",async()=>{
+ const f=await setup();
+ const wrapped=createDrivePilot(async request=>{
+  const response=await f.transport(request);
+  const u=new URL(request.path,"https://mock.invalid");
+  if(u.pathname===`/drive/v3/files/${targetObjectId}`&&u.searchParams.get("alt")==="media")f.metadata.get(targetObjectId)!.headRevisionId="copy-rev-2";
+  return response;
+ },policy);
+ assert.equal(await archiveOnce({manifest:f.m,approval:f.approval,verifiedTarget:f.target,ledger:f.ledger,provider:wrapped}),"copied");
+ assert.equal(f.postCount(),1);
+ assert.ok(f.events.every(e=>e.state!=="registered"));
+ assert.equal(await archiveOnce({manifest:f.m,approval:f.approval,verifiedTarget:f.target,ledger:f.ledger,provider:wrapped}),"already_reserved");
+});
+
+test("fixed HTTP transport carries exact pilot bytes through private boundary, one POST, readback and durable-contract registration",async()=>{
+ const f=fake();
+ const fetchImpl:typeof fetch=async(input,init)=>{
+  const u=new URL(String(input));assert.equal(u.origin,"https://www.googleapis.com");
+  assert.equal(init?.redirect,"error");
+  const method=init?.method==="POST"?"POST":"GET";
+  const headers=new Headers(init?.headers);
+  const res=await f.transport({method,path:u.pathname+u.search,contentType:method==="POST"?headers.get("Content-Type")??undefined:undefined,body:method==="POST"?new Uint8Array(init?.body as Uint8Array):undefined});
+  if(res.bytes)return new Response(Buffer.from(res.bytes),{status:res.status,headers:{"content-type":"application/octet-stream"}});
+  return new Response(JSON.stringify(res.json??{}),{status:res.status,headers:{"content-type":"application/json"}});
+ };
+ const transport=createDrivePilotHttp({policy,accessToken:"synthetic-test-token",fetchImpl});
+ const provider=createDrivePilot(transport,policy), target=await provider.prepareTarget();
+ const generated=await provider.generateTargetId();
+ const m:ArchiveManifest={...target,sourceObjectId:policy.sourceObjectId,sourceRevision:"source-rev-1",targetObjectId:generated,mimeType:"text/plain",sizeBytes:bytes.length,sha256:shaArchiveBytes(bytes),sourceFilename:"synthetic.txt",filename:"synthetic-archive.txt",sensitive:false};
+ const approval={ref:"synthetic-approval",approvedBy:"demo-user",manifestHash:archiveManifestHash(m),sensitiveConfirmed:false};
+ const run=()=>archiveOnce({manifest:m,approval,verifiedTarget:target,ledger:f.ledger,provider});
+ assert.equal(await run(),"registered");assert.equal(await run(),"already_reserved");assert.equal(f.postCount(),1);
+ assert.deepEqual(f.events.map(e=>e.state),["copied","verified","registered"]);
+ assert.ok(f.calls.every(x=>!x.path.includes("/revisions/")));
 });

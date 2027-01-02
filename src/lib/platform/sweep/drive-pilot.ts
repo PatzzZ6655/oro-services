@@ -89,9 +89,14 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
       || !digest.test(m.sha256) || !Number.isSafeInteger(m.sizeBytes) || m.sizeBytes<1 || m.sizeBytes>maxBytes)throw new Error("Drive manifest outside synthetic pilot scope");
     id(m.targetObjectId);id(m.sourceRevision);const t=await prepareTarget();if(t.sharingSha256!==m.sharingSha256)throw new Error("Drive sharing fingerprint changed");return t;
   }
-  async function downloadRevision(f:Record<string,unknown>,objectId:string,revision:string,size:number):Promise<Uint8Array> {
+  async function downloadHead(f:Record<string,unknown>,objectId:string,revision:string,size:number):Promise<Uint8Array> {
     if(f.headRevisionId!==revision || Number(f.size)!==size || record(f.capabilities).canDownload!==true)throw new Error("Drive binary revision or size mismatch");
-    const r=await transport({method:"GET",path:query(`/drive/v3/files/${id(objectId)}/revisions/${id(revision)}`,{alt:"media"})});
+    // Google Drive can refuse revisions.get alt=media for unpinned blob revisions.
+    // Read only the current head, without changing keepForever or the source.
+    // Callers must re-attest headRevisionId/size/name/private ancestry after
+    // the read, and archiveOnce verifies the admitted SHA-256 over the bytes.
+    id(revision);
+    const r=await transport({method:"GET",path:query(`/drive/v3/files/${id(objectId)}`,{alt:"media"})});
     if(r.status!==200 || !(r.bytes instanceof Uint8Array) || r.bytes.length!==size)throw new Error("Drive binary read failed");return new Uint8Array(r.bytes);
   }
   async function copyMetadata(m:ArchiveManifest,marker:string):Promise<Record<string,unknown>> {
@@ -113,7 +118,7 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
     },
     async readSource(m){const before=await this.inspectSource(m);const f=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,f);
       if(f.name!==m.sourceFilename || f.mimeType!==m.mimeType || !oneParent(f,p.sourceFolderId) || String(f.mimeType).startsWith("application/vnd.google-apps."))throw new Error("Source is not the selected private binary");
-      const bytes=await downloadRevision(f,m.sourceObjectId,m.sourceRevision,m.sizeBytes);const again=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,again);
+      const bytes=await downloadHead(f,m.sourceObjectId,m.sourceRevision,m.sizeBytes);const again=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,again);
       if(again.name!==m.sourceFilename || again.headRevisionId!==m.sourceRevision || again.mimeType!==m.mimeType || !oneParent(again,p.sourceFolderId) || Number(again.size)!==m.sizeBytes)throw new Error("Source changed while reading");
       return {...before,bytes};},
     async createOnly(m,marker,bytes){await inspectTarget(m);await this.inspectSource(m);
@@ -133,7 +138,7 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
       if(expected.objectId!==m.targetObjectId || expected.marker!==marker)throw new Error("Drive recovery object does not match reserved ID");
       // Read actual provider metadata rather than echoing the expectations.
       const f=await copyMetadata(m,marker);const revision=id(f.headRevisionId);
-      const bytes=await downloadRevision(f,m.targetObjectId,revision,m.sizeBytes);const again=await copyMetadata(m,marker);await inspectTarget(m);
+      const bytes=await downloadHead(f,m.targetObjectId,revision,m.sizeBytes);const again=await copyMetadata(m,marker);await inspectTarget(m);
       if(again.headRevisionId!==revision)throw new Error("Drive copy changed while reading");
       await this.inspectSource(m);
       return {...fileCopyFields(m,again),bytes};},

@@ -83,10 +83,9 @@ function mockDrive(policy: DrivePilotPolicy, bytes: Uint8Array, mimeType: string
     const objectId = parts[4];
     if (!objectId || !metadata.has(objectId)) return { status: 404 };
     if (parts[5] === "permissions") return { status: 200, json: { permissions: permissions.get(objectId) ?? own } };
-    if (parts[5] === "revisions") {
+    if (parts.length === 5 && u.searchParams.get("alt") === "media") {
       const actual = metadata.get(objectId);
-      if (parts[6] !== actual?.headRevisionId || u.searchParams.get("alt") !== "media") return { status: 404 };
-      const stored = revisions.get(`${objectId}:${parts[6]}`);
+      const stored = revisions.get(`${objectId}:${actual?.headRevisionId}`);
       return stored ? { status: 200, bytes: new Uint8Array(stored) } : { status: 404 };
     }
     if (parts.length === 5) return { status: 200, json: structuredClone(metadata.get(objectId)) };
