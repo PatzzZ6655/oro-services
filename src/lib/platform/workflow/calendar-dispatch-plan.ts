@@ -6,23 +6,34 @@ import {normaliseBookTime} from "@/lib/job-status/book-slot";
 /** Pure planning candidate. No provider, database, route or production admission.
  * Admission must eventually be verified from trusted locked scope/legacy ownership,
  * never a browser-provided boolean. Historical visits remain review-only. */
-export type CalendarAdmission=CaseIdentity&{visitId:string;calendarId:string;ownership:"new_managed"|"historical_review"};
+/** Managed runtime obtains the job address from an authorized server row; never from the browser. */
+export type CalendarPresentation=Readonly<{address:string}>;
+export type CalendarAdmission=CaseIdentity&{visitId:string;calendarId:string;ownership:"new_managed"|"historical_review";presentation?:CalendarPresentation};
 export type CalendarDispatchPlan=CaseIdentity&{
  visitId:string;intentId:string;visitRevision:number;calendarId:string;
  operation:"insert"|"update"|"delete"|"none";
  generationId:string|null;eventId:string|null;
  previousIntentId:string|null;
  slot:{date:string;time:string;timeZone:"Australia/Melbourne"}|null;
+ presentation?:CalendarPresentation;
 };
 export type CalendarDispatchRecord={intent:CalendarIntent;plan?:CalendarDispatchPlan;planSha256?:string};
 const valid=(s:unknown,max=256):s is string=>typeof s==="string"&&s.length>0&&s.length<=max&&/^[A-Za-z0-9_.:@-]+$/.test(s);
 const md=(x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const err=()=>Error("Calendar dispatch requires exact current ownership and history.");
+export function validCalendarPresentation(v:unknown):v is CalendarPresentation{
+ if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==1)return false;
+ const a=(v as {address?:unknown}).address;
+ return typeof a==="string"&&a.length>=1&&a.length<=220&&a===a.trim()&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(a);
+}
 const exactPlan=(a:CaseIdentity,plan:CalendarDispatchPlan,intent:CalendarIntent,calendarId:string)=>
  sameCase(a,plan)&&plan.visitId===intent.visitId&&plan.intentId===intent.intentId&&plan.visitRevision===intent.visitRevision&&plan.calendarId===calendarId;
 export function calendarDispatchDigest(plan:CalendarDispatchPlan):string{
  // Explicit tuple eliminates object-key-order differences in a persisted JSONB read.
- return md([plan.orgId,plan.legalEntityId,plan.jobId,plan.visitId,plan.intentId,plan.visitRevision,plan.calendarId,plan.operation,plan.generationId,plan.eventId,plan.previousIntentId,plan.slot?[plan.slot.date,plan.slot.time,plan.slot.timeZone]:null]);
+ const base=[plan.orgId,plan.legalEntityId,plan.jobId,plan.visitId,plan.intentId,plan.visitRevision,plan.calendarId,plan.operation,plan.generationId,plan.eventId,plan.previousIntentId,plan.slot?[plan.slot.date,plan.slot.time,plan.slot.timeZone]:null];
+ if(plan.presentation===undefined)return md(base); // unchanged historic synthetic digest
+ if(!validCalendarPresentation(plan.presentation))throw err();
+ return md([...base,"managed-presentation-v1",plan.presentation.address]);
 }
 function createGeneration(scope:CaseIdentity,visitId:string,calendarId:string,intentId:string,revision:number):string{
  // Hex is a subset of the Google Calendar base32hex event-ID alphabet.
@@ -72,7 +83,8 @@ export function planCalendarDispatch(scope:CaseIdentity,visit:WorkVisit,admissio
  }
  const i=latest.intent;
  if(!valid(i.intentId)||i.claimRef||i.evidenceRef||i.providerEventId)throw err();
- const base={...scope,visitId:visit.id,intentId:i.intentId,visitRevision:i.visitRevision,calendarId:admission.calendarId,previousIntentId:lastCompleted};
+ if(admission.presentation!==undefined&&!validCalendarPresentation(admission.presentation))throw err();
+ const base={...scope,visitId:visit.id,intentId:i.intentId,visitRevision:i.visitRevision,calendarId:admission.calendarId,previousIntentId:lastCompleted,...(admission.presentation?{presentation:{address:admission.presentation.address}}:{})};
  if(i.action==="reconcile_slot"){
   if(!["booked","departed","on_site","complete"].includes(visit.status)||visit.access!=="verified")throw err();
   const generation=retained?.generationId??createGeneration(scope,visit.id,admission.calendarId,i.intentId,i.visitRevision);
