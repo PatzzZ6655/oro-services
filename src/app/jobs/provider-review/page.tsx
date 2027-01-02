@@ -1,3 +1,4 @@
+import {Suspense} from 'react';
 import {connection} from 'next/server';
 import {cookies} from 'next/headers';
 import {notFound} from 'next/navigation';
@@ -6,7 +7,8 @@ import {JOBS_COOKIE,readJobsSession} from '@/lib/jobs-app/session';
 import {managedArchivePilot,managedCalendarPilot} from '@/lib/platform/integrations/manual-provider-runtime';
 import {providerDatabaseUrl} from '@/lib/platform/integrations/provider-admission';
 import {ManualProviderPanel} from '@/components/jobs/manual-provider-panel';
-export default async function Page(){
+export default function Page(){return <Suspense fallback={<main className="p-4 text-sm text-neutral-600">Opening review…</main>}><ReviewPage/></Suspense>;}
+async function ReviewPage(){
  await connection();
  if(process.env.ORO_MANUAL_PROVIDER_ENTRY!=='1')notFound();
  const session=await readJobsSession((await cookies()).get(JOBS_COOKIE)?.value);
