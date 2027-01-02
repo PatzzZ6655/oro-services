@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 type Obj=Record<string,unknown>;
 export class FakeCalendarHttp{
- readonly policy={calendarId:"isolated-calendar@example.test",ownerEmail:"fixture.owner@example.test",calendarSummary:"ORO synthetic private calendar"};
+ readonly policy={calendarId:"isolated-calendar@group.calendar.google.com",ownerEmail:"fixture.owner@example.test",calendarSummary:"ORO synthetic private calendar"};
  readonly events=new Map<string,Obj>();
  readonly writes:string[]=[];
  shared=false; unavailable=false; failAfterWrite=false; failReadback=false; failEtag=false;
@@ -10,8 +10,9 @@ export class FakeCalendarHttp{
   assert.equal(u.origin,"https://www.googleapis.com");
   assert.equal(opts?.redirect,"error");assert.equal(headers.get("authorization"),"Bearer fixture-token");
   const json=(x:unknown,status=200)=>new Response(JSON.stringify(x),{status,headers:{"content-type":"application/json"}});
-  if(u.pathname.includes("/calendarList/"))return this.unavailable?json({},403):json({id:this.policy.calendarId,summary:this.policy.calendarSummary,accessRole:"owner"});
-  if(u.pathname.endsWith("/acl"))return json({items:[{role:"owner",scope:{type:"user",value:this.policy.ownerEmail}},...(this.shared?[{role:"reader",scope:{type:"default"}}]:[])]});
+  if(u.pathname.includes("/calendarList/"))throw Error("calendar list access is outside scope");
+  if(u.pathname==="/calendar/v3/calendars/"+encodeURIComponent(this.policy.calendarId))return this.unavailable?json({},403):json({id:this.policy.calendarId,summary:this.policy.calendarSummary,description:"One-time synthetic integration validation; no customers"});
+  if(u.pathname.endsWith("/acl"))return json({items:[{role:"owner",scope:{type:"user",value:this.policy.ownerEmail}},{role:this.shared?"reader":"none",scope:{type:"default"}}]});
   const last=u.pathname.split("/").at(-1)!;
   if(method==="GET"){
    if(this.failReadback)return json({},503);
