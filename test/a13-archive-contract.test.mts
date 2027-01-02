@@ -4,12 +4,13 @@ import { archiveOnce, inspectHeldArchive, archiveManifestHash, shaArchiveBytes, 
 import { archiveLedger } from "@/lib/platform/sweep/archive-ledger";
 import type { Query } from "@/lib/jobs/queries";
 const bytes = new TextEncoder().encode("synthetic file only");
-const manifest: ArchiveManifest = { orgId:"demo-org", legalEntityId:"demo-entity-a", scopeId:"demo-job-a", sourceAccountId:"account-a", sourceObjectId:"source-a", sourceRevision:"revision-a", sha256:shaArchiveBytes(bytes), sizeBytes:bytes.length, targetAccountId:"account-a", targetRootId:"root-a", targetFolderId:"folder-a", targetObjectId:"copy-a", mimeType:"text/plain", sharingSha256:"a".repeat(64), filename:"test-file.txt", sensitive:false };
+const manifest: ArchiveManifest = { orgId:"demo-org", legalEntityId:"demo-entity-a", scopeId:"demo-job-a", sourceAccountId:"account-a", sourceObjectId:"source-a", sourceRevision:"revision-a", sha256:shaArchiveBytes(bytes), sizeBytes:bytes.length, targetAccountId:"account-a", targetRootId:"root-a", targetFolderId:"folder-a", targetObjectId:"copy-a", mimeType:"text/plain", sharingSha256:"a".repeat(64), sourceFilename:"source-file.txt", filename:"test-file.txt", sensitive:false };
 const approvalFor = (m: ArchiveManifest) => ({ ref:"approval-a", approvedBy:"person-a", manifestHash:archiveManifestHash(m), sensitiveConfirmed:false });
 function fixture() {
   const reserved = new Set<string>(); const events: ArchiveEvent[] = []; let copies=0;
   const ledger: ArchiveLedger = { async reserve(m) { const key = `${m.orgId}/${m.sourceAccountId}/${m.sourceObjectId}/${m.sourceRevision}`; if(reserved.has(key))return false;reserved.add(key);return true; }, async append(_hash,event){events.push(event);} };
-  const provider: ArchiveProvider = { async readSource(m){return {sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,bytes:new Uint8Array(bytes)};}, async inspectTarget(m){return {...m};}, async createOnly(m,marker){copies++;return {targetAccountId:m.targetAccountId,targetRootId:m.targetRootId,targetFolderId:m.targetFolderId,filename:m.filename,objectId:m.targetObjectId,marker,parents:[m.targetFolderId],trashed:false,mimeType:m.mimeType,sharingSha256:m.sharingSha256,appProperties:{a13Manifest:marker}};}, async readCopy(_m,copy){return {...copy,bytes:new Uint8Array(bytes)};} };
+  const identity=(m:ArchiveManifest)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:m.sourceFilename});
+  const provider: ArchiveProvider = { async inspectSource(m){return identity(m);}, async readSource(m){return {...identity(m),bytes:new Uint8Array(bytes)};}, async inspectTarget(m){return {...m};}, async createOnly(m,marker){copies++;return {targetAccountId:m.targetAccountId,targetRootId:m.targetRootId,targetFolderId:m.targetFolderId,filename:m.filename,objectId:m.targetObjectId,marker,parents:[m.targetFolderId],trashed:false,mimeType:m.mimeType,sharingSha256:m.sharingSha256,appProperties:{a13Manifest:marker}};}, async readCopy(_m,copy){return {...copy,bytes:new Uint8Array(bytes)};} };
   return {ledger,provider,reserved,events,copies:()=>copies};
 }
 function run(f: ReturnType<typeof fixture>, m=manifest, approval=approvalFor(m)) { return archiveOnce({manifest:m,approval,verifiedTarget:manifest,ledger:f.ledger,provider:f.provider}); }
@@ -46,7 +47,10 @@ test("ledger commit ambiguity blocks provider mutation and post-copy ledger fail
 });
 test("SQL adapter binds every manifest and approval field, parameterizes, and verifies reserve acknowledgment",async()=>{
  const calls:{sql:string,params:unknown[]}[]=[];const query:Query=async <T,>(sql:string,params:unknown[]=[])=>{calls.push({sql,params});return (sql.includes("archive_intents")?[{manifest_hash:archiveManifestHash(manifest)}]:[{seq:2}]) as T[];};
- const l=archiveLedger(query);assert.equal(await l.reserve(manifest,approvalFor(manifest)),true);assert.match(calls[0].sql,/ON CONFLICT DO NOTHING/);assert.equal(calls[0].params.length,20);assert.equal(calls[0].sql.includes(manifest.filename),false);await l.append(archiveManifestHash(manifest),{state:"verified",objectId:"copy-a",verifiedSha:manifest.sha256});assert.equal(calls[1].params[1],2);
+ const l=archiveLedger(query);assert.equal(await l.reserve(manifest,approvalFor(manifest)),true);assert.match(calls[0].sql,/ON CONFLICT DO NOTHING/);assert.equal(calls[0].params.length,21);assert.equal(calls[0].sql.includes(manifest.filename),false);assert.equal(calls[0].params.includes(manifest.sourceFilename),true);await l.append(archiveManifestHash(manifest),{state:"verified",objectId:"copy-a",verifiedSha:manifest.sha256});assert.equal(calls[1].params[1],2);
+ const blocked=archiveLedger(async()=>{throw new Error("sensitive reserve must not query");});
+ assert.equal(await blocked.reserve({...manifest,sourceFilename:"passport.txt"},approvalFor({...manifest,sourceFilename:"passport.txt"})),false);
+ assert.equal(await blocked.reserve({...manifest,filename:"pass port.pdf"},approvalFor({...manifest,filename:"pass port.pdf"})),false);
 });
 
 
@@ -74,4 +78,45 @@ test("unknown-copy recovery reads by pre-generated ID only and never creates or 
  assert.equal(await inspectHeldArchive({manifest,reservationHash:archiveManifestHash(manifest),verifiedTarget:manifest,provider:f.provider}),"held");
  assert.equal(await inspectHeldArchive({manifest,reservationHash:"b".repeat(64),verifiedTarget:manifest,provider:f.provider}),"held");
  assert.equal(f.copies(),0);assert.equal(f.events.length,0);
+});
+
+test("format codepoints are rejected from every archive target filename before any source access",async()=>{
+ const f=fixture();let reads=0;const original=f.provider.readSource;f.provider.readSource=async(m)=>{reads++;return original(m);};
+ for(const c of ["\u200B","\u200C","\u200D","\u2060","\uFEFF","\u00AD","\u202E","\u034F","\uFE00","\uFE0F","\u3164"]){
+  const m={...manifest,filename:`sample${c}file.txt`};assert.equal(await run(f,m),"blocked");
+  const sensitive={...manifest,filename:`pass${c}port.pdf`,sensitive:true};assert.equal(await run(f,sensitive,{...approvalFor(sensitive),sensitiveConfirmed:true}),"blocked");
+ }
+ assert.equal(reads,0);assert.equal(f.copies(),0);
+});
+
+test("sensitive source names cannot be archived under a normal target name, and split sensitive words stay blocked",async()=>{
+ const f=fixture();
+ for(const sourceFilename of ["passport.txt","pass port.txt","pass-port.txt","pass_port.txt","pass.port.txt","pass\u00A0port.txt","pass\u200Bport.txt"]){
+  const m={...manifest,sourceFilename,filename:"synthetic-archive.txt",sensitive:false};
+  assert.equal(await run(f,m),"blocked");
+ }
+ for(const filename of ["pass port.pdf","pass-port.pdf","pass_port.pdf","pass.port.pdf","pass\u00A0port.pdf"]){
+  assert.equal(await run(f,{...manifest,filename}),"blocked");
+ }
+ assert.equal(f.copies(),0);assert.equal(f.reserved.size,0);
+});
+
+test("source filename is checked before read, after read, and before and after copy",async()=>{
+ const before=fixture();before.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:"passport.txt"});
+ assert.equal(await run(before),"blocked");assert.equal(before.copies(),0);assert.equal(before.reserved.size,0);
+ const after=fixture();const read=after.provider.readSource;after.provider.readSource=async(m)=>({...await read(m),sourceFilename:"renamed.txt"});
+ assert.equal(await run(after),"blocked");assert.equal(after.copies(),0);assert.equal(after.reserved.size,0);
+ const renamed=fixture();let inspections=0;renamed.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:++inspections>=3?"changed-after-reserve.txt":m.sourceFilename});
+ assert.equal(await run(renamed),"unknown");assert.equal(renamed.copies(),0);assert.equal(await run(renamed),"blocked");
+ const copied=fixture();let seen=0;copied.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:++seen>=4?"changed-after-copy.txt":m.sourceFilename});
+ assert.equal(await run(copied),"unknown");assert.equal(copied.copies(),1);assert.equal(await run(copied),"blocked");
+});
+
+test("source rename during readback, before register, or during recovery stays held",async()=>{
+ const readback=fixture();const original=readback.provider.readCopy;readback.provider.readCopy=async(...args)=>{const copy=await original(...args);readback.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:"passport.txt"});return copy;};
+ assert.equal(await run(readback),"held");assert.equal(readback.copies(),1);assert.equal(readback.events.some(e=>e.state==="registered"),false);
+ const beforeRegister=fixture();beforeRegister.ledger.append=async(_hash,event)=>{beforeRegister.events.push(event);if(event.state==="verified")beforeRegister.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:"passport.txt"});};
+ assert.equal(await run(beforeRegister),"held");assert.deepEqual(beforeRegister.events.map(e=>e.state),["copied","verified"]);assert.equal(beforeRegister.copies(),1);
+ const recovery=fixture();assert.equal(await run(recovery),"registered");const read=recovery.provider.readCopy;recovery.provider.readCopy=async(...args)=>{const copy=await read(...args);recovery.provider.inspectSource=async(m)=>({sourceAccountId:m.sourceAccountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename:"passport.txt"});return copy;};
+ assert.equal(await inspectHeldArchive({manifest,reservationHash:archiveManifestHash(manifest),verifiedTarget:manifest,provider:recovery.provider}),"held");assert.equal(recovery.copies(),1);
 });

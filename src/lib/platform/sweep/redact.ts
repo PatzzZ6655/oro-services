@@ -10,12 +10,47 @@ const longDigitPattern = /(?<!\d)\d{6,}(?!\d)/g;
 const labelledIdPattern =
   /\b(?:passport|licen[cs]e|medicare|tfn|tax\s*file|member|policy|customer)\s*(?:no|number|#|id)?[:\s#-]*[A-Z0-9-]{5,}\b/gi;
 
+const spaceLikePattern = /[^\S\u0020]/u;
+const splitSensitivePattern =
+  /passport|driver'?s?licen[cs]e|medicare|taxfile(?:number)?|smsf|bankstatement|payroll|taxid|accountnumber/i;
+const splitShortIdentifierPattern =
+  /(?:^|[^a-z0-9])(?:t[\s\p{Z}._-]+f[\s\p{Z}._-]+n|b[\s\p{Z}._-]+s[\s\p{Z}._-]+b|a[\s\p{Z}._-]+b[\s\p{Z}._-]+n)(?:[^a-z0-9]|$)/iu;
+
 export function normalizeSweepText(text: string): string {
-  return text.normalize("NFKC").replace(/[_-]+/g, " ");
+  return text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[_-]+/g, " ");
+}
+
+export function compactSweepName(text: string): string {
+  return text.normalize("NFKC")
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .replace(/[\s\p{Z}\p{P}_-]+/gu, "")
+    .toLowerCase();
+}
+
+export function hasDisallowedArchiveSeparator(text: string): boolean {
+  return /\p{Default_Ignorable_Code_Point}/u.test(text) || spaceLikePattern.test(text);
 }
 
 export function isSensitiveDocument(text: string): boolean {
-  return sensitiveKindPattern.test(normalizeSweepText(text)) || containsRawIdentifier(text);
+  return sensitiveKindPattern.test(normalizeSweepText(text))
+    || containsRawIdentifier(text)
+    || splitSensitivePattern.test(compactSweepName(text))
+    || splitShortIdentifierPattern.test(text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
+}
+
+export function archiveFilenameAllowed(text: string): boolean {
+  return typeof text === "string" && text.length > 0 && text.length <= 180 && text === text.trim()
+    && !/[\\/\u0000-\u001f\u007f]/.test(text) && !/^\.{1,2}$/.test(text)
+    && !hasDisallowedArchiveSeparator(text) && !containsRawIdentifier(text);
+}
+
+export function archiveNamesPermitted(sourceFilename: string, targetFilename: string, sensitive: boolean): boolean {
+  if (!archiveFilenameAllowed(sourceFilename) || !archiveFilenameAllowed(targetFilename) || typeof sensitive !== "boolean") return false;
+  const sourceSensitive = isSensitiveDocument(sourceFilename);
+  const targetSensitive = isSensitiveDocument(targetFilename);
+  if ((sourceSensitive || targetSensitive) && sensitive !== true) return false;
+  if (sourceSensitive && !targetSensitive) return false;
+  return true;
 }
 
 export function redactSensitiveText(value: string): string {
