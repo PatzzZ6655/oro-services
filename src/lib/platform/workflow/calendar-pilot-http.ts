@@ -1,0 +1,150 @@
+import {createHash} from "node:crypto";
+import {calendarDispatchDigest,type CalendarAdmission,type CalendarDispatchPlan} from "./calendar-dispatch-plan";
+import {readCalendarDispatchReservation,reserveCalendarDispatchInTransaction,type CalendarDispatchReservation} from "./calendar-dispatch-reservation";
+import {recordCalendarEvidenceInTransaction} from "./calendar-evidence";
+import {projectCalendarSlot} from "./calendar-slot-projection";
+import {type CaseIdentity} from "./work-scope";
+import type {WorkflowTransactionStore} from "./authority";
+
+// Deliberately unregistered synthetic pilot: no credentials discovery, default
+// fetch, real calendar route or scheduler. The caller must separately admit a
+// dedicated synthetic calendar and explicitly supply its test transport.
+type Policy={calendarId:string;ownerEmail:string;calendarSummary:string};
+type Transport={policy:Policy;accessToken:string;fetchImpl:typeof fetch};
+type Request={store:WorkflowTransactionStore;scope:CaseIdentity;visitId:string;intentId:string;claimRef:string};
+type Fresh=Request&{authorityRevision:number;visitRevision:number;resolveAdmission:()=>Promise<CalendarAdmission>};
+type Obj=Record<string,unknown>;
+const fail=()=>Error("Calendar pilot refused ownership, slot or transport.");
+const str=(x:unknown):x is string=>typeof x==="string"&&x.length>0;
+const obj=(x:unknown):x is Obj=>!!x&&typeof x==="object"&&!Array.isArray(x);
+const sha=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const eventId=/^[0-9a-f]{64}$/;
+const marker=(p:CalendarDispatchPlan)=>({oroGeneration:p.generationId,oroPlan:calendarDispatchDigest(p),oroCase:sha([p.orgId,p.legalEntityId,p.jobId,p.visitId]),oroProjection:"melbourne-60m-v1"});
+function slot(p:CalendarDispatchPlan){
+ if(!p.slot)throw fail();
+ const s=projectCalendarSlot(p.slot);
+ if(s.kind==="review")throw fail();
+ return {start:s.start,end:s.end};
+}
+function payload(p:CalendarDispatchPlan){
+ return {id:p.eventId,summary:"ORO synthetic visit",...slot(p),visibility:"private",transparency:"opaque",reminders:{useDefault:false,overrides:[]},extendedProperties:{private:marker(p)}};
+}
+function exactPoint(a:unknown,b:unknown):boolean{
+ if(!obj(a)||!obj(b))return false;
+ if("date" in b)return a.date===b.date&&!a.dateTime;
+ return str(a.dateTime)&&str(b.dateTime)&&Number.isFinite(Date.parse(a.dateTime))&&Date.parse(a.dateTime)===Date.parse(b.dateTime)&&a.timeZone===b.timeZone&&!a.date;
+}
+function matches(e:unknown,p:CalendarDispatchPlan,owner:string):e is Obj{
+ if(!obj(e)||e.id!==p.eventId||e.status!=="confirmed"||e.summary!=="ORO synthetic visit"||e.visibility!=="private"||
+    e.eventType!=="default"||!obj(e.organizer)||e.organizer.self!==true||e.organizer.email!==owner||
+    e.recurringEventId||e.recurrence||e.attendeesOmitted||e.conferenceData||e.hangoutLink||e.attachments||e.description||e.location||e.transparency!=="opaque"||e.colorId||
+    (e.attendees!==undefined&&(!Array.isArray(e.attendees)||e.attendees.length!==0))||
+    !obj(e.reminders)||e.reminders.useDefault!==false||
+    (e.reminders.overrides!==undefined&&(!Array.isArray(e.reminders.overrides)||e.reminders.overrides.length!==0))||
+    !obj(e.extendedProperties)||!obj(e.extendedProperties.private)||e.extendedProperties.shared!==undefined)return false;
+ const expected=marker(p),actual=e.extendedProperties.private;
+ if(Object.keys(actual).length!==Object.keys(expected).length||!Object.entries(expected).every(([k,v])=>actual[k]===v))return false;
+ const s=slot(p);
+ return exactPoint(e.start,s.start)&&exactPoint(e.end,s.end);
+}
+async function jsonBounded(res:Response):Promise<unknown>{
+ if(!/^application\/json(?:;|$)/i.test(res.headers.get("content-type")??""))throw fail();
+ const reader=res.body?.getReader();if(!reader)throw fail();
+ const chunks:Uint8Array[]=[];let n=0;
+ try {for(;;){const x=await reader.read();if(x.done)break;n+=x.value.byteLength;if(n>65536){await reader.cancel();throw fail();}chunks.push(x.value);}}
+ finally{reader.releaseLock();}
+ return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
+}
+function client(t:Transport){
+ const p=Object.freeze({...t.policy}),token=t.accessToken,fetcher=t.fetchImpl;
+ if(!/^[A-Za-z0-9_.@-]{1,256}$/.test(p.calendarId)||p.calendarId.toLowerCase()==="primary"||
+ !/^[A-Za-z0-9_.+@-]{1,256}$/.test(p.ownerEmail)||!p.ownerEmail.includes("@")||p.calendarId.toLowerCase()===p.ownerEmail.toLowerCase()||!p.calendarSummary.startsWith("ORO synthetic ")||
+ !str(token)||/[\x00-\x20\x7f]/.test(token)||typeof fetcher!=="function")throw fail();
+ const cal=encodeURIComponent(p.calendarId),base="/calendar/v3/calendars/"+cal;
+ let mutated=false;
+ const request=async(method:string,path:string,body?:Obj,etag?:string)=>{
+  const url=new URL("https://www.googleapis.com"+path);
+  const headers=new Headers({Authorization:"Bearer "+token,Accept:"application/json"});
+  if(body)headers.set("Content-Type","application/json");
+  if(etag)headers.set("If-Match",etag);
+  if(method!=="GET"){if(mutated)throw fail();mutated=true;}
+  const r=await fetcher(url,{method,headers,body:body?JSON.stringify(body):undefined,redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)});
+  if(r.redirected||r.type==="opaqueredirect")throw fail();
+  if(!r.ok||r.status===204){await r.body?.cancel().catch(()=>undefined);return {status:r.status,data:null};}
+  return {status:r.status,data:await jsonBounded(r)};
+ };
+ const admit=async()=>{
+  const c=await request("GET","/calendar/v3/users/me/calendarList/"+cal);
+  if(c.status!==200||!obj(c.data)||c.data.id!==p.calendarId||c.data.summary!==p.calendarSummary||c.data.accessRole!=="owner"||c.data.primary===true||c.data.deleted===true)throw fail();
+  const acl=await request("GET",base+"/acl?maxResults=250");
+  if(acl.status!==200||!obj(acl.data)||acl.data.nextPageToken||!Array.isArray(acl.data.items)||acl.data.items.length!==1)throw fail();
+  const a=acl.data.items[0];
+  if(!obj(a)||a.role!=="owner"||!obj(a.scope)||a.scope.type!=="user"||a.scope.value!==p.ownerEmail)throw fail();
+ };
+ const read=(id:string)=>{if(!eventId.test(id))throw fail();return request("GET",base+"/events/"+id);};
+ const mutate=async(r:CalendarDispatchReservation)=>{
+  const x=r.plan;
+  if(x.calendarId!==p.calendarId||r.planSha256!==calendarDispatchDigest(x))throw fail();
+  if(x.operation==="none")return false;
+  if(!x.eventId||!eventId.test(x.eventId)||x.eventId!==x.generationId)throw fail();
+  await admit();
+  const previous=await read(x.eventId);
+  if(x.operation==="insert"){
+   if(previous.status!==404)throw fail();
+   await request("POST",base+"/events?sendUpdates=none",payload(x));
+   return false;
+  }
+  const old=r.previousPlan;
+  if(!old||old.intentId!==x.previousIntentId||old.eventId!==x.eventId||old.generationId!==x.generationId||
+     old.calendarId!==x.calendarId||old.visitId!==x.visitId||old.orgId!==x.orgId||old.legalEntityId!==x.legalEntityId||old.jobId!==x.jobId||
+     old.visitRevision>=x.visitRevision||previous.status!==200||!matches(previous.data,old,p.calendarId)||!str(previous.data.etag)||
+     !/^"[^"\r\n]{1,240}"$/.test(previous.data.etag))throw fail();
+  if(x.operation==="update"){
+   await request("PUT",base+"/events/"+x.eventId+"?sendUpdates=none",payload(x),previous.data.etag);
+   return false;
+  }
+  if(x.operation!=="delete")throw fail();
+  const del=await request("DELETE",base+"/events/"+x.eventId+"?sendUpdates=none",undefined,previous.data.etag);
+  return del.status===204;
+ };
+ const verify=async(r:CalendarDispatchReservation,deleted=false)=>{
+  const x=r.plan;
+  if(x.calendarId!==p.calendarId||r.planSha256!==calendarDispatchDigest(x))throw fail();
+  if(x.operation==="none")return true;
+  await admit();
+  if(!x.eventId)throw fail();
+  const e=await read(x.eventId);
+  if(x.operation==="delete")return (e.status===200&&obj(e.data)&&e.data.id===x.eventId&&e.data.status==="cancelled")||(deleted&&e.status===404);
+  return e.status===200&&matches(e.data,x,p.calendarId);
+ };
+ const validate=(x:CalendarDispatchPlan)=>{
+  if(x.calendarId!==p.calendarId)throw fail();
+  if(x.operation==="insert"||x.operation==="update")slot(x);
+ };
+ return {mutate,verify,validate,admit};
+}
+async function observe(q:Request,r:CalendarDispatchReservation,c:ReturnType<typeof client>,deleted=false){
+ let verified=false;
+ try{verified=await c.verify(r,deleted);}catch{/* inaccessible, changed or ambiguous remains held */}
+ const {plan:p}=r;
+ return recordCalendarEvidenceInTransaction(q.store,q.scope,q.claimRef,{
+  intentId:p.intentId,visitId:p.visitId,visitRevision:p.visitRevision,...(verified?{state:"confirmed" as const,evidenceRef:"pilot-"+r.planSha256,...(p.operation==="insert"||p.operation==="update"?{providerEventId:p.eventId!}:{})}:{state:"uncertain" as const})
+ });
+}
+/** Only a newly reserved claim can reach mutation. Once reserved, even a lost
+ * response goes through readback; re-invocation cannot reserve the same claim. */
+export async function dispatchCalendarPilot(q:Fresh,t:Transport){
+ const c=client(t);
+ await c.admit();
+ const r=await reserveCalendarDispatchInTransaction(q.store,q.scope,q.visitId,q.intentId,q.authorityRevision,q.visitRevision,q.claimRef,q.resolveAdmission,c.validate);
+ let deleted=false;
+ try{deleted=await c.mutate(r);}catch{/* no automatic retry */}
+ return observe(q,r,c,deleted);
+}
+/** Recovery never exposes a mutation capability. A lost delete + 404 is
+ * intentionally left uncertain; a concrete matching cancelled event may prove it. */
+export async function recoverCalendarPilot(q:Request,t:Transport){
+ const c=client(t);
+ const r=await readCalendarDispatchReservation(q.store,q.scope,q.visitId,q.intentId,q.claimRef);
+ return observe(q,r,c);
+}

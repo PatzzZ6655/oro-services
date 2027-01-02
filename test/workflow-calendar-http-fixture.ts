@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+type Obj=Record<string,unknown>;
+export class FakeCalendarHttp{
+ readonly policy={calendarId:"isolated-calendar@example.test",ownerEmail:"fixture.owner@example.test",calendarSummary:"ORO synthetic private calendar"};
+ readonly events=new Map<string,Obj>();
+ readonly writes:string[]=[];
+ shared=false; unavailable=false; failAfterWrite=false; failReadback=false; failEtag=false;
+ readonly fetchImpl:typeof fetch=async(input,opts)=>{
+  const u=new URL(input instanceof Request?input.url:String(input)),method=opts?.method??"GET",headers=new Headers(opts?.headers);
+  assert.equal(u.origin,"https://www.googleapis.com");
+  assert.equal(opts?.redirect,"error");assert.equal(headers.get("authorization"),"Bearer fixture-token");
+  const json=(x:unknown,status=200)=>new Response(JSON.stringify(x),{status,headers:{"content-type":"application/json"}});
+  if(u.pathname.includes("/calendarList/"))return this.unavailable?json({},403):json({id:this.policy.calendarId,summary:this.policy.calendarSummary,accessRole:"owner"});
+  if(u.pathname.endsWith("/acl"))return json({items:[{role:"owner",scope:{type:"user",value:this.policy.ownerEmail}},...(this.shared?[{role:"reader",scope:{type:"default"}}]:[])]});
+  const last=u.pathname.split("/").at(-1)!;
+  if(method==="GET"){
+   if(this.failReadback)return json({},503);
+   return this.events.has(last)?json(this.events.get(last)):json({},404);
+  }
+  assert.equal(u.searchParams.get("sendUpdates"),"none");
+  if(method==="POST"){
+   const p=JSON.parse(String(opts?.body));assert.equal(last,"events");assert.equal(p.attendees,undefined);assert.equal(p.summary,"ORO synthetic visit");
+   if(this.events.has(p.id))return json({},409);
+   this.events.set(p.id,{...p,status:"confirmed",eventType:"default",organizer:{self:true,email:this.policy.calendarId},etag:'"v1"'});
+  }else{
+   const old=this.events.get(last)!;assert.ok(old);assert.equal(headers.get("if-match"),old.etag);
+   if(this.failEtag)return json({},412);
+   if(method==="PUT"){
+    const p=JSON.parse(String(opts?.body));assert.equal(p.id,last);
+    this.events.set(last,{...old,...p,etag:'"v'+(this.writes.length+1)+'"'});
+   }else {assert.equal(method,"DELETE");this.events.set(last,{id:last,status:"cancelled"});}
+  }
+  this.writes.push(method);
+  if(this.failAfterWrite){this.failAfterWrite=false;this.failReadback=true;throw Error("response lost after mutation");}
+  return method==="DELETE"?new Response(null,{status:204}):json({});
+ };
+ get transport(){return {policy:this.policy,accessToken:"fixture-token",fetchImpl:this.fetchImpl};}
+}

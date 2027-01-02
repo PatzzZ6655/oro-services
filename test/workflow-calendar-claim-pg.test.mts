@@ -14,6 +14,9 @@ import {SyntheticCalendar,dispatchSyntheticCalendar,recoverSyntheticCalendar} fr
 import {reserveCalendarDispatchInTransaction,readCalendarDispatchReservation} from "@/lib/platform/workflow/calendar-dispatch-reservation";
 import type {CalendarAdmission} from "@/lib/platform/workflow/calendar-dispatch-plan";
 
+import {dispatchCalendarPilot,recoverCalendarPilot} from "@/lib/platform/workflow/calendar-pilot-http";
+import {FakeCalendarHttp} from "./workflow-calendar-http-fixture";
+
 const sha=(sql:string)=>createHash("sha256").update(sql).digest("hex");
 
 test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker wins",async()=>{
@@ -278,6 +281,57 @@ test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker 
   await assert.rejects(db.query("DELETE FROM workflow_rel.calendar_intent WHERE intent_id='rebook-durable'"),/immutable/);
   await assert.rejects(db.query("TRUNCATE workflow_rel.calendar_intent"),/immutable/);
   await assert.rejects(db.query("INSERT INTO workflow_rel.calendar_intent(org_id,business,job_id,intent_id,visit_id,visit_revision,action,state,claimed_by) SELECT org_id,business,job_id,intent_id,visit_id,visit_revision,action,'claimed','fake' FROM workflow_rel.calendar_intent WHERE intent_id='rebook-durable'"),/requires pending state/);
+
+  // Real database claim plus simulated HTTP transport. Never opens a Google socket.
+  const httpVisit="visit-http",http=new FakeCalendarHttp();
+  await executeVisitCommand(storeA,actor,cmd11("add-http",17,{kind:"add",visitId:httpVisit,itemIds:["work"],additionalReason:"HTTP pilot"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-http",18,{kind:"record_access",visitId:httpVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-http",19,{kind:"reschedule",visitId:httpVisit,expectedVisitRevision:1,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  const httpRequest=(store:typeof storeA,intentId:string,visitRevision:number,claimRef:string)=>({store,scope:actor.scope,visitId:httpVisit,intentId,claimRef,visitRevision,authorityRevision:11,resolveAdmission:async()=>({...admission,visitId:httpVisit})});
+  http.shared=true;
+  await assert.rejects(dispatchCalendarPilot(httpRequest(storeA,"book-http",2,"shared"),http.transport),/refused/);
+  assert.equal(http.writes.length,0);
+  http.shared=false;http.failAfterWrite=true;
+  const httpRace=await Promise.allSettled([dispatchCalendarPilot(httpRequest(storeA,"book-http",2,"http-a"),http.transport),dispatchCalendarPilot(httpRequest(storeB,"book-http",2,"http-b"),http.transport)]);
+  assert.equal(httpRace.filter(x=>x.status==="fulfilled").length,1);
+  const first=httpRace.find(x=>x.status==="fulfilled")?.value!;
+  assert.equal(first.state,"uncertain");assert.deepEqual(http.writes,["POST"]);
+  const httpId=[...http.events.keys()][0]!;
+  http.failReadback=false;
+  assert.equal((await recoverCalendarPilot(httpRequest(storeB,"book-http",2,first.claimRef!),http.transport)).state,"confirmed");
+  assert.deepEqual(http.writes,["POST"]);
+  await assert.rejects(dispatchCalendarPilot(httpRequest(storeA,"book-http",2,"never-repeat"),http.transport));
+  await executeVisitCommand(storeA,actor,cmd11("move-http",20,{kind:"reschedule",visitId:httpVisit,expectedVisitRevision:2,date:"2027-01-08",time:"09:30",agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"moved"}));
+  assert.equal((await dispatchCalendarPilot(httpRequest(storeA,"move-http",3,"move-http-claim"),http.transport)).state,"confirmed");
+  assert.deepEqual(http.writes,["POST","PUT"]);assert.deepEqual([...http.events.keys()],[httpId]);
+  await executeVisitCommand(storeA,actor,cmd11("remove-http",21,{kind:"cancel",visitId:httpVisit,expectedVisitRevision:3,reason:"cancelled"}));
+  assert.equal((await dispatchCalendarPilot(httpRequest(storeA,"remove-http",4,"remove-http-claim"),http.transport)).state,"confirmed");
+  assert.deepEqual(http.writes,["POST","PUT","DELETE"]);assert.equal(http.events.get(httpId)?.status,"cancelled");
+  // A separately created visit with an ambiguous clock window remains pending.
+  const windowId="visit-http-window";
+  await executeVisitCommand(storeA,actor,cmd11("add-window",22,{kind:"add",visitId:windowId,itemIds:["work"],additionalReason:"window"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-window",23,{kind:"record_access",visitId:windowId,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-window",24,{kind:"reschedule",visitId:windowId,expectedVisitRevision:1,...slot,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  await assert.rejects(dispatchCalendarPilot({...httpRequest(storeA,"book-window",2,"window-claim"),visitId:windowId,resolveAdmission:async()=>({...admission,visitId:windowId})},http.transport),/refused/);
+  assert.equal((await db.query<{state:string}>("SELECT state FROM workflow_rel.calendar_intent WHERE intent_id='book-window'"))[0]?.state,"pending");
+  assert.deepEqual(http.writes,["POST","PUT","DELETE"]);
+  // Supersede the unclaimed appointment window with a real clock booking.
+  await executeVisitCommand(storeA,actor,cmd11("clock-window",25,{kind:"reschedule",visitId:windowId,expectedVisitRevision:2,date:"2027-07-05",time:"09:00",agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"agreed clock"}));
+  const w=(intentId:string,revision:number,claimRef:string)=>({...httpRequest(storeA,intentId,revision,claimRef),visitId:windowId,resolveAdmission:async()=>({...admission,visitId:windowId})});
+  assert.equal((await dispatchCalendarPilot(w("clock-window",3,"window-booked"),http.transport)).state,"confirmed");
+  const freshId=[...http.events.keys()].find(id=>id!==httpId)!;
+  assert.notEqual(freshId,httpId);
+  const previousHttp=structuredClone(http.events.get(freshId)!);
+  // A changed ETag cannot trigger a retry or mark a new schedule confirmed.
+  await executeVisitCommand(storeA,actor,cmd11("move-window",26,{kind:"reschedule",visitId:windowId,expectedVisitRevision:3,date:"2027-07-06",time:"10:00",agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"moved"}));
+  http.failEtag=true;
+  assert.equal((await dispatchCalendarPilot(w("move-window",4,"window-move"),http.transport)).state,"uncertain");
+  assert.deepEqual(http.events.get(freshId),previousHttp);
+  assert.deepEqual(http.writes,["POST","PUT","DELETE","POST"]);
+  http.failEtag=false;
+  await assert.rejects(dispatchCalendarPilot(w("move-window",4,"window-move-again"),http.transport));
+  assert.equal((await recoverCalendarPilot(w("move-window",4,"window-move"),http.transport)).state,"uncertain");
+  assert.deepEqual(http.writes,["POST","PUT","DELETE","POST"]);
 
  }finally{
   for(const pool of pools)await pool.end().catch(()=>undefined);
