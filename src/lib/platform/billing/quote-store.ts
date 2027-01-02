@@ -1,7 +1,8 @@
 import { databaseConnectionString } from "@/lib/jobs/connection";
 import type { Query } from "@/lib/jobs/queries";
 import { createNeonQuery } from "@/lib/platform/neon-query";
-import { platformDatabaseDecision } from "@/lib/platform/automations/types";
+import { platformDatabaseDecision, testBranchId } from "@/lib/platform/automations/types";
+import { admitIsolatedLocalPg, isolatedLocalRuntimeBlocked, isolatedLocalUrlShape } from "@/lib/platform/isolated-local-pg";
 import { isShadowEligible } from "@/lib/platform/billing/gate";
 import { quoteMoneyFields } from "@/lib/platform/billing/money";
 import { recordBillingShadow } from "@/lib/platform/billing/record";
@@ -22,6 +23,15 @@ export async function openBillingQuery(): Promise<{ query: Query; branch: string
   const url = process.env.PLATFORM_DATABASE_URL?.trim() ?? "";
   if (platformDatabaseDecision(url) !== "check") return null;
   try {
+    if (isolatedLocalUrlShape(url).ok) {
+      if (isolatedLocalRuntimeBlocked()) return null;
+      const { createLocalPgQuery } = await import("@/lib/platform/local-pg-query");
+      const query = createLocalPgQuery(url);
+      if (!(await admitIsolatedLocalPg(url, query))) return null;
+      // Original copy-branch gates still require the exact Neon test branch id.
+      // This value is reported only after loopback a2_* admission succeeds.
+      return { query, branch: testBranchId };
+    }
     if (localPostgresUrl(url)) {
       const { createLocalPgQuery } = await import("@/lib/platform/local-pg-query");
       const query = createLocalPgQuery(url);

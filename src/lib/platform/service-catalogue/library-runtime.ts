@@ -48,7 +48,9 @@ export async function serviceLibrarySchemaStatus(query:Query):Promise<"absent"|"
 export async function openCandidateLibrary(){
  if(!serviceLibraryCandidateEnabled())throw new Error("Service price library is not enabled.");
  const opened=await openBillingQuery();
- if(!opened||opened.branch!=="local-isolated"||!await serviceLibrarySchemaReady(opened.query))throw new Error("Isolated service library schema has not been verified.");
+ if(!opened||!await serviceLibrarySchemaReady(opened.query))throw new Error("Isolated service library schema has not been verified.");
+ const {isolatedLoopbackQuery}=await import("@/lib/platform/isolated-local-pg");
+ if(opened.branch!=="local-isolated"&&!await isolatedLoopbackQuery(opened.query))throw new Error("Isolated service library schema has not been verified.");
  const asOf=melbourneDate();
  return {query:opened.query,orgId:"oro",asOf,versions:await loadLibraryVersions(opened.query,"oro",asOf)};
 }

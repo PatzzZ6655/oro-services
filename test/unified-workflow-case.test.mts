@@ -33,6 +33,24 @@ test("reschedule retains identity and history; cancel only selected visit",()=>{
  const cancelled=editVisitFacts(moved,scope,1,{kind:"cancel",visitId:"v",expectedVisitRevision:1,reason:"no longer needed"});
  assert.equal(cancelled.visits[0]?.status,"cancelled");assert.equal(cancelled.visits[1]?.status,"needs_booking");
 });
+test("no-access, depart, on-site and complete follow the existing visit identity",()=>{
+ const booked=facts([item("a")],[visit("v",["a"],{status:"booked",date:"2027-01-05",time:"morning",access:"verified",appointmentEvidenceRef:"call"})]);
+ const departed=editVisitFacts(booked,scope,0,{kind:"depart",visitId:"v",expectedVisitRevision:0,reason:"left yard"});
+ assert.equal(departed.visits[0]?.status,"departed");
+ const onsite=editVisitFacts(departed,scope,1,{kind:"arrive",visitId:"v",expectedVisitRevision:1,reason:"arrived"});
+ assert.equal(onsite.visits[0]?.status,"on_site");
+ const done=editVisitFacts(onsite,scope,2,{kind:"complete",visitId:"v",expectedVisitRevision:2,reason:"work recorded"});
+ assert.equal(done.visits[0]?.status,"complete");
+ const vacant=facts([item("a")],[visit("v",["a"],{status:"booked",date:"2027-01-05",access:"unverified"})]);
+ const missed=editVisitFacts(vacant,scope,0,{kind:"record_no_access",visitId:"v",expectedVisitRevision:0,reason:"no key and no answer"});
+ assert.equal(missed.visits[0]?.status,"no_access");
+ const arrived=editVisitFacts(editVisitFacts(booked,scope,0,{kind:"depart",visitId:"v",expectedVisitRevision:0,reason:"left yard"}),scope,1,{kind:"arrive",visitId:"v",expectedVisitRevision:1,reason:"arrived"});
+ const refused=editVisitFacts(arrived,scope,2,{kind:"record_no_access",visitId:"v",expectedVisitRevision:2,reason:"tenant refused entry"});
+ assert.equal(refused.visits[0]?.status,"no_access");
+ assert.equal(refused.items[0]?.progress,"not_started");
+ assert.equal(projectWorkCase(refused,scope).next,"book_visit");
+ assert.throws(()=>editVisitFacts(done,scope,3,{kind:"depart",visitId:"v",expectedVisitRevision:3,reason:"again"}),/current revision/);
+});
 test("stale revision, wrong org, access not verified, completed attendance all hold",()=>{
  const f=facts([item("a")],[visit("v",["a"])]);
  const change={kind:"reschedule" as const,visitId:"v",expectedVisitRevision:0,date:"2027-01-07",agreed:true,reason:"agreed"};

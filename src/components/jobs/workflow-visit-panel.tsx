@@ -9,7 +9,7 @@ import {JobsButton} from "./ui";
 /** One explicit visit/work choice, embedded in the existing job workspace.
  * No recipient input or provider dispatch. No automatic retries. */
 export function WorkflowVisitPanel({display,business,jobId,onReload}:{display:OperationalDisplay;business:Business;jobId:string;onReload:()=>Promise<unknown>}){
- const [mode,setMode]=useState<"add"|"reschedule"|"record_access"|"cancel"|null>(null);
+ const [mode,setMode]=useState<"add"|"reschedule"|"record_access"|"cancel"|"record_no_access"|"depart"|"arrive"|"complete"|null>(null);
  const [visitId,setVisitId]=useState("");
  const [itemIds,setItems]=useState<string[]>([]);
  const [reason,setReason]=useState("");
@@ -27,13 +27,13 @@ export function WorkflowVisitPanel({display,business,jobId,onReload}:{display:Op
  const ready=display.kind==="verified"&&display.revision!==null&&Number.isSafeInteger(display.authorityRevision);
  function choose(next:typeof mode){setMode(next);setVisitId("");setItems([]);setDate("");setSlot("");setClock("");setAgreed(false);setEvidence("");setReason("");setMessage("");}
  function selectVisit(id:string){setVisitId(id);const v=visits.find(x=>x.id===id);setDate(v?.date??"");const time=v?.time??"";setSlot(time==="morning"||time==="afternoon"?time:time?"clock":"");setClock(/^\d{2}:\d{2}$/.test(time)?time:"");setAgreed(false);setEvidence("");}
- const valid=ready&&mode!==null&&!blocked&&!busy&&(mode==="add"?itemIds.length>0:!!selected&&!!reason.trim()&&(mode==="record_access"?!!evidence.trim():mode==="cancel"||!!date&&(slot!=="clock"||!!clock)&&(!agreed||(selected.access==="verified"&&!!evidence.trim()))));
+ const valid=ready&&mode!==null&&!blocked&&!busy&&(mode==="add"?itemIds.length>0:!!selected&&!!reason.trim()&&(mode==="record_access"?!!evidence.trim():mode==="reschedule"?!!date&&(slot!=="clock"||!!clock)&&(!agreed||(selected.access==="verified"&&!!evidence.trim())):true));
  async function save(){
   if(!valid||!mode)return;
   const change=mode==="add"?{kind:"add",visitId:crypto.randomUUID(),itemIds,...(reason.trim()?{additionalReason:reason.trim()}:{})}:
    mode==="reschedule"&&selected?{kind:"reschedule",visitId:selected.id,expectedVisitRevision:selected.revision,reason:reason.trim(),date,time:slot==="clock"?clock:slot,agreed,...(agreed?{appointmentEvidenceRef:evidence.trim()}:{})}:
    mode==="record_access"&&selected?{kind:"record_access",visitId:selected.id,expectedVisitRevision:selected.revision,reason:reason.trim(),evidenceRef:evidence.trim()}:
-   selected?{kind:"cancel",visitId:selected.id,expectedVisitRevision:selected.revision,reason:reason.trim()}:null;
+   selected&&(mode==="cancel"||mode==="record_no_access"||mode==="depart"||mode==="arrive"||mode==="complete")?{kind:mode,visitId:selected.id,expectedVisitRevision:selected.revision,reason:reason.trim()}:null;
   if(!change)return;
   setBusy(true);setMessage("");
   try{
@@ -49,7 +49,7 @@ export function WorkflowVisitPanel({display,business,jobId,onReload}:{display:Op
   {!ready?<p className="text-sm text-amber-800">Workflow evidence needs review. No actions are available.</p>:null}
   {ready?<div className="flex flex-wrap gap-2">
    {choices.length?<JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("add")}>Add site visit</JobsButton>:null}
-   {visits.length?<><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("reschedule")}>Arrange or change visit</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("record_access")}>Record access</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("cancel")}>Cancel visit</JobsButton></>:null}
+   {visits.length?<><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("reschedule")}>Arrange or change visit</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("record_access")}>Record access</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("depart")}>Depart</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("arrive")}>On site</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("complete")}>Complete visit</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("record_no_access")}>No access</JobsButton><JobsButton type="button" variant="outline" disabled={busy||blocked} onClick={()=>choose("cancel")}>Cancel visit</JobsButton></>:null}
   </div>:null}
   {mode==="add"?<fieldset className="flex flex-col gap-2"><legend className="font-medium">Choose authorised work</legend>{choices.map(i=><label className="flex gap-2 items-center min-h-11" key={i.id}><input type="checkbox" checked={itemIds.includes(i.id)} onChange={e=>setItems(old=>e.target.checked?[...old,i.id]:old.filter(x=>x!==i.id))}/>{i.label}</label>)}<label>Reason if work already has a visit<textarea className={field} value={reason} onChange={e=>setReason(e.target.value)}/></label></fieldset>:null}
   {mode&&mode!=="add"?<>

@@ -78,7 +78,11 @@ export type VisitChange=
  | {kind:"add";visitId:string;itemIds:readonly string[];additionalReason?:string}
  | {kind:"reschedule";visitId:string;expectedVisitRevision:number;date:string;time?:string;agreed:boolean;appointmentEvidenceRef?:string;reason:string}
  | {kind:"cancel";visitId:string;expectedVisitRevision:number;reason:string}
- | {kind:"record_access";visitId:string;expectedVisitRevision:number;reason:string;evidenceRef:string};
+ | {kind:"record_access";visitId:string;expectedVisitRevision:number;reason:string;evidenceRef:string}
+ | {kind:"record_no_access";visitId:string;expectedVisitRevision:number;reason:string}
+ | {kind:"depart";visitId:string;expectedVisitRevision:number;reason:string}
+ | {kind:"arrive";visitId:string;expectedVisitRevision:number;reason:string}
+ | {kind:"complete";visitId:string;expectedVisitRevision:number;reason:string};
 export function editVisitFacts(facts:CaseFacts,scope:CaseIdentity,expectedRevision:number,change:VisitChange):CaseFacts {
  checkedCase(facts,scope);
  if(facts.revision!==expectedRevision)throw Error("Work case changed. Review before applying.");
@@ -88,7 +92,9 @@ export function editVisitFacts(facts:CaseFacts,scope:CaseIdentity,expectedRevisi
   return {...facts,revision:facts.revision+1,visits:[...facts.visits,{...scope,id:change.visitId,itemIds:[...change.itemIds],status:"needs_booking",access:"unverified",revision:0,history:[]}]};
  }
  const target=facts.visits.find(v=>v.id===change.visitId);
- if(!target||target.revision!==change.expectedVisitRevision||terminal.has(target.status)||target.status==="on_site"||target.status==="departed"||!change.reason.trim())throw Error("Review selected visit and current revision.");
+ if(!target||target.revision!==change.expectedVisitRevision||terminal.has(target.status)||!change.reason.trim())throw Error("Review selected visit and current revision.");
+ const attendance=change.kind==="depart"||change.kind==="arrive"||change.kind==="complete"||change.kind==="record_no_access";
+ if(!attendance&&(target.status==="on_site"||target.status==="departed"))throw Error("Review selected visit and current revision.");
  if(change.kind==="reschedule"){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(change.date)||!Number.isFinite(Date.parse(change.date))||new Date(change.date+"T00:00:00Z").toISOString().slice(0,10)!==change.date)throw Error("Valid proposed visit date required.");
   if(target.time!==undefined&&change.time===undefined||change.time!==undefined&&normaliseBookTime(change.time)!==change.time)throw Error("Valid canonical visit time required.");
@@ -96,8 +102,12 @@ export function editVisitFacts(facts:CaseFacts,scope:CaseIdentity,expectedRevisi
   if(change.agreed&&target.access!=="verified")throw Error("Verify access before confirming.");
  }
  if(change.kind==="record_access"&&!change.evidenceRef.trim())throw Error("Access confirmation requires evidence.");
- const next:WorkVisit={...target,revision:target.revision+1,
-  status:change.kind==="record_access"?target.status:change.kind==="cancel"?"cancelled":change.agreed?"booked":"proposed",
+ if(change.kind==="record_no_access"&&!["needs_booking","proposed","booked","departed","on_site"].includes(target.status))throw Error("No-access can be recorded until the visit is closed.");
+ if(change.kind==="depart"&&target.status!=="booked")throw Error("Depart requires a confirmed visit.");
+ if(change.kind==="arrive"&&target.status!=="departed"&&target.status!=="booked")throw Error("On-site requires a confirmed or departed visit.");
+ if(change.kind==="complete"&&target.status!=="on_site"&&target.status!=="departed")throw Error("Complete requires an attended visit.");
+ const status:WorkVisit["status"]=change.kind==="record_access"?target.status:change.kind==="cancel"?"cancelled":change.kind==="record_no_access"?"no_access":change.kind==="depart"?"departed":change.kind==="arrive"?"on_site":change.kind==="complete"?"complete":change.kind==="reschedule"&&change.agreed?"booked":"proposed";
+ const next:WorkVisit={...target,revision:target.revision+1,status,
   ...(change.kind==="record_access"?{access:"verified" as const,accessEvidenceRef:change.evidenceRef.trim()}:{}),
   ...(change.kind==="reschedule"?{date:change.date,time:change.time,appointmentEvidenceRef:change.agreed?change.appointmentEvidenceRef:undefined}:{}),
   history:[...target.history,{revision:target.revision,status:target.status,date:target.date,time:target.time,appointmentEvidenceRef:target.appointmentEvidenceRef,reason:change.reason.trim()}]};
