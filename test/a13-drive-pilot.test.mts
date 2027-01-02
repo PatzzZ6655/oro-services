@@ -192,3 +192,16 @@ test("per-file scope uses only the app-created root, and blocks missing marker, 
   await assert.rejects(p.prepareTarget());assert.equal(bad.postCount(),0);
  }
 });
+
+test("single archive and read-only recovery remove redundant reads, preserve one create and exact verification",async()=>{
+ const f=await setup();
+ assert.equal(await run(f),"registered");
+ assert.equal(await inspectHeldArchive({manifest:f.m,reservationHash:archiveManifestHash(f.m),verifiedTarget:f.target,provider:f.provider}),"verified_copy");
+ assert.equal(f.postCount(),1);
+ // Local mock has no setup folder/source writes. Bound the verified workflow
+ // without hiding permissions or dropping source/copy read-back.
+ assert.ok(f.calls.length<=183,`unexpected repeated provider calls: ${f.calls.length}`);
+ assert.ok(f.calls.some(c=>c.path.includes(`/files/${targetObjectId}/permissions`)));
+ assert.ok(f.calls.some(c=>c.path.includes(`/files/${policy.sourceObjectId}?alt=media`)));
+ assert.ok(f.calls.some(c=>c.path.includes(`/files/${targetObjectId}?alt=media`)));
+});

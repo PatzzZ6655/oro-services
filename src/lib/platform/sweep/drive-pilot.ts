@@ -124,24 +124,30 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
     if(f.name!==m.filename || f.mimeType!==m.mimeType || !oneParent(f,p.targetFolderId) || Number(f.size)!==m.sizeBytes || record(f.appProperties).a13Manifest!==marker)throw new Error("Drive copied object metadata mismatch");
     return f;
   }
-  return {
-    prepareTarget,
-    async generateTargetId(){await prepareTarget();const r=await json(query("/drive/v3/files/generateIds",{count:"1",space:"drive",type:"files"}));if(!Array.isArray(r.ids)||r.ids.length!==1)throw new Error("Drive generated ID missing");const target=id(r.ids[0]);if([p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,p.sourceObjectId].includes(target))throw new Error("Drive generated existing pilot ID");return target;},
-    inspectTarget,
-    async inspectSource(m){
+  async function sourceSnapshot(m:ArchiveManifest){
       await inspectTarget(m);const f=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,f);
       if(f.mimeType!==m.mimeType || !oneParent(f,p.sourceFolderId) || String(f.mimeType).startsWith("application/vnd.google-apps."))throw new Error("Source is not the selected private binary");
       const sourceFilename=typeof f.name==="string"?f.name:"";
       if(sourceFilename!==m.sourceFilename || !archiveNamesPermitted(sourceFilename, m.filename, m.sensitive) || isSensitiveDocument(sourceFilename))throw new Error("Source filename is outside synthetic pilot scope");
       if(f.headRevisionId!==m.sourceRevision)throw new Error("Drive binary revision or size mismatch");
-      return {sourceAccountId:p.accountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename};
-    },
-    async readSource(m){const before=await this.inspectSource(m);const f=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,f);
-      if(f.name!==m.sourceFilename || f.mimeType!==m.mimeType || !oneParent(f,p.sourceFolderId) || String(f.mimeType).startsWith("application/vnd.google-apps."))throw new Error("Source is not the selected private binary");
+      return {identity:{sourceAccountId:p.accountId,sourceObjectId:m.sourceObjectId,sourceRevision:m.sourceRevision,mimeType:m.mimeType,sourceFilename},metadata:f};
+  }
+  return {
+    prepareTarget,
+    async generateTargetId(){await prepareTarget();const r=await json(query("/drive/v3/files/generateIds",{count:"1",space:"drive",type:"files"}));if(!Array.isArray(r.ids)||r.ids.length!==1)throw new Error("Drive generated ID missing");const target=id(r.ids[0]);if([p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,p.sourceObjectId].includes(target))throw new Error("Drive generated existing pilot ID");return target;},
+    inspectTarget,
+    async inspectSource(m){return (await sourceSnapshot(m)).identity;},
+    async readSource(m){
+      // The immediately preceding snapshot checked the exact source metadata,
+      // scope and ACL. Use it for this one read; never cache across operations.
+      const {identity:before,metadata:f}=await sourceSnapshot(m);
       const bytes=await downloadHead(f,m.sourceObjectId,m.sourceRevision,m.sizeBytes);const again=await file(m.sourceObjectId);await ownerOnly(m.sourceObjectId,again);
       if(again.name!==m.sourceFilename || again.headRevisionId!==m.sourceRevision || again.mimeType!==m.mimeType || !oneParent(again,p.sourceFolderId) || Number(again.size)!==m.sizeBytes)throw new Error("Source changed while reading");
       return {...before,bytes};},
-    async createOnly(m,marker,bytes){await inspectTarget(m);await this.inspectSource(m);
+    async createOnly(m,marker,bytes){
+      // sourceSnapshot checks the complete target boundary immediately
+      // before the source snapshot. Do not repeat that identical nested read.
+      await sourceSnapshot(m);
       if(marker!==archiveManifestHash(m) || bytes.length!==m.sizeBytes || shaArchiveBytes(bytes)!==m.sha256 || !digest.test(marker))throw new Error("Drive copy manifest mismatch");
       const boundary=`oro-a13-${randomBytes(18).toString("hex")}`;
       const metadata={id:m.targetObjectId,name:m.filename,mimeType:m.mimeType,parents:[p.targetFolderId],appProperties:{a13Manifest:marker}};
@@ -158,9 +164,10 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
       if(expected.objectId!==m.targetObjectId || expected.marker!==marker)throw new Error("Drive recovery object does not match reserved ID");
       // Read actual provider metadata rather than echoing the expectations.
       const f=await copyMetadata(m,marker);const revision=id(f.headRevisionId);
-      const bytes=await downloadHead(f,m.targetObjectId,revision,m.sizeBytes);const again=await copyMetadata(m,marker);await inspectTarget(m);
+      const bytes=await downloadHead(f,m.targetObjectId,revision,m.sizeBytes);const again=await copyMetadata(m,marker);
       if(again.headRevisionId!==revision)throw new Error("Drive copy changed while reading");
-      await this.inspectSource(m);
+      // Includes a fresh target boundary and source ACL after binary readback.
+      await sourceSnapshot(m);
       return {...fileCopyFields(m,again),bytes};},
   };
 }
