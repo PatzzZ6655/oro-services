@@ -33,7 +33,7 @@ function bookingQuery(input: {
   sql: string[];
 }): Query {
   return (async (text: string) => {
-    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
+    if (text.includes("n.nspname='workflow_rel' AND c.relname='receipt'")) return [{columns:0,receipt:false}] as never[];
     input.sql.push(text);
     if (text.includes("job_tenants")) return [{ phone: input.phone }] as never[];
     if (text.includes("tenant_chases") && text.includes("SELECT")) return [] as never[];
