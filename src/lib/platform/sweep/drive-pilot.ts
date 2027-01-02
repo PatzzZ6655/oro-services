@@ -15,7 +15,8 @@ export type DrivePilotTransport = (request: Readonly<{
 export type DrivePilotPolicy = Readonly<{
   orgId: string; legalEntityId: string; scopeId: string;
   accountId: string; // verified Drive user.permissionId, not an email hint
-  accountRootId: string; // resolved My Drive root, not literal "root"
+  accountRootId: string; // parent returned by creation with no parents, not an object to read
+  rootMarker: string; // unique app-private marker recorded at controlled root creation
   testRootId: string; sourceFolderId: string; targetFolderId: string;
   sourceObjectId: string; // explicitly selected synthetic binary, never a scan
 }>;
@@ -23,7 +24,7 @@ const folderMime = "application/vnd.google-apps.folder";
 const maxBytes = 5 * 1024 * 1024;
 const driveId = /^[A-Za-z0-9_-]{1,160}$/;
 const digest = /^[a-f0-9]{64}$/;
-const fields = "id,name,mimeType,parents,trashed,shared,ownedByMe,owners(permissionId),driveId,headRevisionId,size,appProperties,capabilities(canDownload,canAddChildren)";
+const fields = "id,name,mimeType,parents,trashed,shared,ownedByMe,owners(permissionId),driveId,headRevisionId,size,appProperties,isAppAuthorized,capabilities(canDownload,canAddChildren)";
 function record(x: unknown): Record<string,unknown> {
   if (!x || typeof x !== "object" || Array.isArray(x)) throw new Error("Drive pilot returned invalid metadata");
   return x as Record<string,unknown>;
@@ -35,18 +36,34 @@ function id(x: unknown): string {
 function requireValid(p: DrivePilotPolicy): void {
   const ids = [p.accountId,p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,p.sourceObjectId];
   for (const x of ids) id(x);
+  if(typeof p.rootMarker!=="string"||!digest.test(p.rootMarker)||ids.slice(1).some(x=>x==="root"||x==="generateIds"))throw new Error("Drive pilot provisioning identity invalid");
   if (new Set(ids.slice(1)).size !== ids.length-1) throw new Error("Drive pilot paths must be distinct");
   if (![p.orgId,p.legalEntityId,p.scopeId].every(x=>typeof x==="string"&&/^[A-Za-z0-9_.:@-]{1,160}$/.test(x))) throw new Error("Invalid pilot scope");
 }
 function oneParent(f: Record<string,unknown>, expected: string): boolean {
   return Array.isArray(f.parents) && f.parents.length === 1 && f.parents[0] === expected;
 }
+/** The caller creates this folder with NO parents (Google places it in My Drive),
+ * requests the exact metadata fields, and binds the returned parent and ID before use.
+ * The marker is a fresh 256-bit nonce recorded by the trusted provisioning caller,
+ * not derived from a user-supplied folder name or an existing folder selection. */
+export function proveDrivePilotRootProvision(value:unknown,accountId:string,rootMarker:string):{testRootId:string;accountRootId:string} {
+  const f=record(value);
+  if(typeof rootMarker!=="string"||!digest.test(rootMarker)||f.mimeType!==folderMime||typeof f.name!=="string"||!f.name.startsWith("ORO synthetic A13 ")||
+    f.isAppAuthorized!==true||f.trashed!==false||f.shared!==false||f.ownedByMe!==true||f.driveId||
+    !Array.isArray(f.owners)||f.owners.length!==1||record(f.owners[0]).permissionId!==accountId||
+    record(f.appProperties).a13PilotRoot!==rootMarker||!Array.isArray(f.parents)||f.parents.length!==1||
+    record(f.capabilities).canAddChildren!==true) throw new Error("Drive app-created root proof mismatch");
+  const testRootId=id(f.id),accountRootId=id(f.parents[0]);
+  if(testRootId===accountRootId||["root","generateIds"].some(v=>v===testRootId||v===accountRootId)) throw new Error("Drive root identity mismatch");
+  return {testRootId,accountRootId};
+}
 function query(path:string,params:Record<string,string>):string {return `${path}?${new URLSearchParams(params).toString()}`;}
 function metadataPath(objectId:string):string{return query(`/drive/v3/files/${id(objectId)}`,{fields});}
 function hashPrivateBoundary(p:DrivePilotPolicy):string {
   // This hash is produced only after readback proves the fixed single-owner
   // account/root/parent/permission layout, not from user-supplied metadata.
-  return shaArchiveBytes(new TextEncoder().encode(JSON.stringify(["drive-private-pilot-v1",p.accountId,p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,"owner-only"])));
+  return shaArchiveBytes(new TextEncoder().encode(JSON.stringify(["drive-private-pilot-v2",p.accountId,p.accountRootId,p.testRootId,p.rootMarker,p.sourceFolderId,p.targetFolderId,"owner-only"])));
 }
 function fileCopyFields(m:ArchiveManifest,f:Record<string,unknown>):ArchiveCopy {
   const props=record(f.appProperties);
@@ -75,9 +92,12 @@ export function createDrivePilot(transport:DrivePilotTransport, policy:DrivePilo
   }
   async function prepareTarget():Promise<ArchiveTarget> {
     const about=await json(query("/drive/v3/about",{fields:"user(permissionId)"}));if(record(about.user).permissionId!==p.accountId)throw new Error("Drive account mismatch");
-    const root=await json(query("/drive/v3/files/root",{fields}));if(root.id!==p.accountRootId || root.mimeType!==folderMime || root.trashed!==false || root.ownedByMe!==true || root.driveId)throw new Error("Unexpected My Drive root");
-    await ownerOnly(p.accountRootId,root);
-    await privateFolder(p.testRootId,p.accountRootId,false);await privateFolder(p.sourceFolderId,p.testRootId,false);await privateFolder(p.targetFolderId,p.testRootId,true);
+    // drive.file does not grant access to the user's pre-existing My Drive root.
+    // Verify only the app-created anchor, its recorded parent and private ACL.
+    const root=await file(p.testRootId),proof=proveDrivePilotRootProvision(root,p.accountId,p.rootMarker);
+    if(proof.accountRootId!==p.accountRootId||proof.testRootId!==p.testRootId)throw new Error("Drive pilot root moved");
+    await ownerOnly(p.testRootId,root);
+    await privateFolder(p.sourceFolderId,p.testRootId,false);await privateFolder(p.targetFolderId,p.testRootId,true);
     return {orgId:p.orgId,legalEntityId:p.legalEntityId,scopeId:p.scopeId,sourceAccountId:p.accountId,targetAccountId:p.accountId,targetRootId:p.testRootId,targetFolderId:p.targetFolderId,sharingSha256:hashPrivateBoundary(p)};
   }
   async function inspectTarget(m:ArchiveManifest):Promise<ArchiveTarget> {
