@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import type {CalendarDispatchPlan,CalendarDispatchRecord} from "./calendar-dispatch-plan";
 import {sameCase,checkedCase,editVisitFacts,type CaseFacts,type CaseIdentity,type VisitChange} from "./work-scope";
 export type WorkflowAuthority = CaseIdentity & {phase:"legacy"|"prepared"|"active"|"hold";revision:number};
 export type AuthorityRead = {kind:"verified";authority:WorkflowAuthority}|{kind:"unavailable"|"ambiguous"};
@@ -33,6 +34,10 @@ export type LockedWorkflowTransaction={
  /** Available only under a separately admitted evidence schema. */
  readCalendarEvidence?:(intentId:string,visitId:string,visitRevision:number)=>Promise<CalendarIntent|null>;
  writeCalendarEvidence?:(current:CalendarIntent,next:CalendarIntent)=>Promise<number>;
+ /** Isolated 083 descriptor admission; no default provider or calendar. */
+ readCalendarDispatchRecords?:(visitId:string)=>Promise<CalendarDispatchRecord[]>;
+ verifyNewCalendarVisit?:(visitId:string)=>Promise<boolean>;
+ reserveCalendarDispatch?:(intent:CalendarIntent,claimRef:string,plan:CalendarDispatchPlan,sha256:string)=>Promise<number>;
  save:(next:CaseFacts,receipt:WorkflowReceipt,calendar:CalendarIntent|null)=>Promise<void>;
 };
 export type WorkflowTransactionStore={withLockedCase:<T>(scope:CaseIdentity,fn:(tx:LockedWorkflowTransaction)=>Promise<T>)=>Promise<T>};
