@@ -357,7 +357,7 @@ test("status load still reads Notion for a historical job when neon-only is off"
 test("calendar reconcile stores the event in Neon and skips Notion when neon-only is on", async () => {
   const sql: string[] = [];
   const query = (async (text: string) => {
-    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
+    if(text.includes("n.nspname='workflow_rel' AND c.relname='receipt'"))return [{columns:0,receipt:false}] as never[];
     sql.push(text);
     if (text.includes("FROM platform.jobs")) {
       return [{
@@ -422,7 +422,7 @@ test("calendar reconcile stores the event in Neon and skips Notion when neon-onl
 
 test("calendar reconcile still writes Notion when neon-only is off", async () => {
   const query = (async (text: string) => {
-    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
+    if(text.includes("n.nspname='workflow_rel' AND c.relname='receipt'"))return [{columns:0,receipt:false}] as never[];
     if (text.includes("FROM platform.jobs")) {
       return [{
         notion_id: historicalId,

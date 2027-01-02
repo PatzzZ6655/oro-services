@@ -9,7 +9,7 @@ test("authenticated workbench match choice and reopen routes validate scope with
  const original=keys.map(k=>process.env[k]);
  try{
   process.env.JOBS_ALLOWED_EMAILS="fixture@example.test";process.env.JOBS_SESSION_SECRET="synthetic-session-test-secret-1234";process.env.PLATFORM_WORKBENCH_PERSISTENCE_ENABLED="1";
-  t.mock.module(url("runtime.ts"),{namedExports:{openA12Query:async()=>async(sql:string)=>sql.includes("workflow_rel.receipt")?[{columns:0,receipt:false}]:[]}});
+  t.mock.module(url("runtime.ts"),{namedExports:{openA12Query:async()=>async(sql:string)=>sql.includes("n.nspname='workflow_rel' AND c.relname='receipt'")?[{columns:0,receipt:false}]:[]}});
   class A12Conflict extends Error{}
   t.mock.module(url("store.ts"),{namedExports:{
    A12Conflict,reviewA12Item:async()=>{throw Error("not a choice")},acknowledgeA12Unrouted:async()=>{throw Error("not a choice")},

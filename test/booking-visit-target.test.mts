@@ -46,7 +46,7 @@ function memory(input: { visits: VisitRow[]; scheduled?: string; eventId?: strin
     failVisitRead: input.failVisitRead === true,
   };
   const query = (async (text: string, params: unknown[] = []) => {
-    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
+    if (text.includes("n.nspname='workflow_rel' AND c.relname='receipt'")) return [{columns:0,receipt:false}] as never[];
     if (text.includes("ALTER TABLE platform.job_visits")) return [] as never[];
     if (text.includes("job_tenants")) return [{ phone }] as never[];
     if (text.includes("tenant_chases") && text.includes("SELECT")) return [] as never[];
@@ -441,7 +441,7 @@ test("replaceStoredVisits does not drop visits when the write fails", async () =
   ];
   let stored = visits.map((row) => ({ ...row }));
   const query = (async (text: string) => {
-    if (text.includes("workflow_rel.receipt")) return [{columns:0,receipt:false}] as never[];
+    if (text.includes("n.nspname='workflow_rel' AND c.relname='receipt'")) return [{columns:0,receipt:false}] as never[];
     if (text.includes("DELETE FROM platform.job_visits") && !text.includes("INSERT")) {
       stored = [];
       return [];

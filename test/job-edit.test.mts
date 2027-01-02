@@ -80,7 +80,7 @@ test("placeholders stay hidden, and the Notion compare can be switched off", () 
 test("an edited platform job wins, and the production database is refused", async () => {
   const calls: string[] = [];
   const query: Query = async (text) => {
-    if(text.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
+    if(text.includes("n.nspname='workflow_rel' AND c.relname='receipt'"))return [{columns:0,receipt:false}] as never[];
     calls.push(text);
     return [];
   };

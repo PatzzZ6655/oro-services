@@ -60,7 +60,7 @@ test("a missing visit-for column saves a tenant booking and keeps the later visi
   const inserted: unknown[][] = [];
   const sent: { to: string; text: string }[] = [];
   const query = (async (sql: string, params: unknown[] = []) => {
-    if(sql.includes("workflow_rel.receipt"))return [{columns:0,receipt:false}] as never[];
+    if(sql.includes("n.nspname='workflow_rel' AND c.relname='receipt'"))return [{columns:0,receipt:false}] as never[];
     if (sql.includes("ALTER") || sql.includes("audience") || sql.includes("neighbour_email") || sql.includes("mention_tenant")) {
       throw new Error("column missing");
     }
