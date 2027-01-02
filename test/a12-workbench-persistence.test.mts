@@ -416,3 +416,34 @@ test("A12 restricted login loads durable Review with workflow fence metadata but
   finally{await d.close();}
  }
 });
+
+
+
+test("A12 sync rejects an apparently healthy empty or partial source before writing or reading providers",async()=>{
+ const d=await db();
+ try{
+  await d.query("ALTER TABLE platform.jobs ADD COLUMN IF NOT EXISTS inactive boolean DEFAULT false, ADD COLUMN IF NOT EXISTS customer_id text, ADD COLUMN IF NOT EXISTS address text, ADD COLUMN IF NOT EXISTS title text");
+  await d.query("INSERT INTO platform.jobs(notion_id,business,title,address,status,contact_state,inactive) VALUES($1,'emoro','Synthetic isolated fixture','1 Fictional St',$2,'contact_pending',false),($3,'emporo','Synthetic isolated fixture','2 Fictional St',$4,'contact_pending',false)",[job1.jobId,job1.status,job2.jobId,job2.status]);
+  const gmail:A12GmailClient={configured:true,async read(){return {messages:[],historyId:"100",full:true,expired:false}}};
+  const calendar:A12CalendarClient={configured:true,async read(){return {events:[],nextToken:"fixture",full:true,expired:false}}};
+  await runA12Sync({query:d.query,now,platformReader:async()=>platform([job1,job2]),gmail,calendar});
+  const before=await loadA12State(d.query,"oro",now);
+  let providerCalls=0;
+  const stoppedGmail:A12GmailClient={configured:true,async read(){providerCalls++;return {messages:[],historyId:"101",full:true,expired:false}}};
+  const stoppedCalendar:A12CalendarClient={configured:true,async read(){providerCalls++;return {events:[],nextToken:"new",full:true,expired:false}}};
+  for(const jobs of [[],[job1]]){
+    await assert.rejects(runA12Sync({query:d.query,now:later,platformReader:async()=>platform(jobs),gmail:stoppedGmail,calendar:stoppedCalendar}),/coverage could not be verified/);
+    assert.equal(providerCalls,0);
+    const after=await loadA12State(d.query,"oro",later);
+    assert.equal(after.revision,before.revision);
+    assert.deepEqual(after.jobs,before.jobs);
+    assert.deepEqual(after.cursors,before.cursors);
+  }
+  // An explicitly inactive row is a legitimate, independently checkable removal.
+  await d.query("UPDATE platform.jobs SET inactive=true WHERE notion_id=$1",[job2.jobId]);
+  await runA12Sync({query:d.query,now:later,platformReader:async()=>platform([job1]),gmail,calendar});
+  const archived=await loadA12State(d.query,"oro",later);
+  assert.equal(archived.revision,before.revision+1);
+  assert.deepEqual(archived.jobs.map(j=>j.jobId),[job1.jobId]);
+ }finally{await d.close()}
+});
