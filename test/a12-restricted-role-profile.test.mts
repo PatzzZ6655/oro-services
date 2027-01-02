@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {A12_ROLE_FLAG,A12_RESTRICTED_URL,resolveA12RoleProfile} from '../src/lib/platform/workbench/a12/runtime-role-profile.ts';
+import {A12_ROLE_FLAG,A12_RESTRICTED_URL,resolveA12RoleProfile} from '@/lib/platform/workbench/a12/runtime-role-profile';
 const role='oro_a12_runtime',host='working.fixture.invalid',db='fixturedb';
 const good=`postgres://${role}:fixturepass@${host}/${db}?sslmode=verify-full&channel_binding=require`;
 const owner=`postgres://owner:fixturepass@${host}/${db}?sslmode=verify-full`;
