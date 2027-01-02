@@ -2,7 +2,8 @@ import {withMatchOptions} from "../match-options";
 import type {Business} from "@/lib/jobs-app/types";
 import type {Query} from "@/lib/jobs/queries";
 import {buildWorkbenchSnapshot,parseWorkbenchBusiness} from "@/lib/platform/workbench/aggregator";
-import {readPlatformWorkbench} from "@/lib/platform/workbench/connectors/platform-reader";
+import {readPlatformWorkbench,SQL_WORKBENCH_VISIBLE_JOB_J} from "@/lib/platform/workbench/connectors/platform-reader";
+import {assertA12JobCoverage} from "./coverage";
 import {type PlatformReadResult,type SourceHealthChip,defaultCursor} from "@/lib/platform/workbench/connectors/types";
 import {reconcileWorkbenchEvidence,resolvedEvidenceMatch} from "@/lib/platform/workbench/reconcile";
 import {buildReviewItem,uniqueReviewItems,sortReviewQueue} from "@/lib/platform/workbench/review";
@@ -117,6 +118,9 @@ export async function runA12Sync(input:A12SyncInput){
  const start=new Date(Date.parse(now)-14*msDay).toISOString(),end=new Date(Date.parse(now)+45*msDay).toISOString();
  const platform=await bounded((input.platformReader??(()=>readPlatformWorkbench({query:input.query,strict:true})))(),timeout).catch(()=>null);
  if(platform?.mode==="live"){
+   // A successful SQL call can still hide rows due to RLS. Never advance any
+   // source cursor or replace the durable snapshot when coverage is unproved.
+   await assertA12JobCoverage(input.query,prior.jobs,platform.jobs,SQL_WORKBENCH_VISIBLE_JOB_J);
    next.jobs=platform.jobs;next.activity=platform.activity;
    for(const b of companies)setCursor(next,good(cursorFor(prior,"platform",b,now),now,start,now,""));
  }else for(const b of companies)setCursor(next,bad(cursorFor(prior,"platform",b,now),"Platform source unavailable; prior jobs retained."));
@@ -168,3 +172,4 @@ export async function runA12Sync(input:A12SyncInput){
  const rec=reconcileWorkbenchEvidence({jobs:committed.jobs,evidence:committed.evidence,calendarEvents:calendarView(committed,now),cursors:committed.cursors,choices:committed.matchChoices,now});
  return {ok:true as const,dryRun:true as const,liveSend:false as const,writesDatabase:true as const,writesExternal:false as const,dataStale:snapshot.dataStale,sourceMode:snapshot.sourceMode,counts:{matched:rec.matches.filter(m=>m.matchStatus==="matched").length,ambiguous:rec.matches.filter(m=>m.matchStatus==="ambiguous_manual").length,unmatched:rec.matches.filter(m=>m.matchStatus==="unmatched").length,conflict:rec.reviewItems.length},cursors:snapshot.sync.cursors,sources:snapshot.sources,snapshot};
 }
+

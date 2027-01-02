@@ -5,7 +5,39 @@ const READ_COLUMNS = {"jobs":["notion_id","business","title","status","status_ra
 const WRITE_TABLES = ["workbench_a12_state","workbench_sync_cursors","workbench_evidence_events","workbench_calendar_events","workbench_review_items"] as const;
 const LOCK_BODY_SHA256 = "f8735c1c05605c6f6e35e82cd27ce502dfe5ed2c04319d3458a607cdd586f200";
 const principalSql = "WITH runtime_role AS (SELECT oid,rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit,rolreplication FROM pg_roles WHERE rolname=current_user),\n  readcols AS (SELECT key AS tab, jsonb_array_elements_text(value) AS col FROM jsonb_each($1::jsonb)),\n  write_tables AS (SELECT unnest($2::text[]) AS tab),\n  app_rels AS (SELECT c.oid,c.relname,c.relowner,c.relkind,c.relrowsecurity,n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT LIKE 'pg\\_%' ESCAPE '\\' AND n.nspname<>'information_schema' AND c.relkind IN('r','p','v','m','f','S')),\n  safe_lock AS (SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_roles o ON o.oid=p.proowner WHERE n.nspname='a12_priv' AND p.proname='lock_job_snapshot' AND pg_get_function_identity_arguments(p.oid)='p_business text, p_job_id text' AND p.prosecdef AND o.rolname='oro_a12_lock_owner' AND NOT(o.rolcanlogin OR o.rolsuper OR o.rolbypassrls OR o.rolcreaterole OR o.rolcreatedb OR o.rolinherit OR o.rolreplication) AND NOT pg_has_role(current_user,o.oid,'MEMBER') AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=o.oid OR (m.roleid=o.oid AND NOT(\n m.admin_option AND NOT m.inherit_option AND NOT m.set_option\n AND EXISTS(SELECT 1 FROM pg_roles dbowner JOIN pg_class j ON j.relowner=dbowner.oid JOIN pg_namespace pn ON pn.oid=j.relnamespace AND pn.nspowner=dbowner.oid JOIN pg_namespace helper_ns ON helper_ns.nspowner=dbowner.oid AND helper_ns.nspname='a12_priv'\n WHERE dbowner.oid=m.member AND dbowner.rolname='neondb_owner' AND pn.nspname='platform' AND j.relname='jobs' AND j.relkind='r')\n ))) AND NOT has_schema_privilege(o.oid,n.oid,'CREATE') AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=$3 AND has_schema_privilege(current_user,n.oid,'USAGE') AND has_function_privilege(current_user,p.oid,'EXECUTE'))\nSELECT (\n  current_user='oro_a12_runtime' AND session_user=current_user AND r.rolcanlogin\n  AND NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit OR r.rolreplication)\n  AND has_schema_privilege(current_user,'platform','USAGE')\n  AND NOT has_database_privilege(current_user,current_database(),'CREATE')\n  AND NOT EXISTS(SELECT 1 FROM pg_roles m WHERE m.oid<>r.oid AND pg_has_role(r.oid,m.oid,'MEMBER'))\n  AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname NOT LIKE 'pg\\_%' ESCAPE '\\' AND n.nspname<>'information_schema' AND (n.nspowner=r.oid OR has_schema_privilege(current_user,n.oid,'CREATE')))\n  AND NOT EXISTS(SELECT 1 FROM app_rels c WHERE c.relowner=r.oid)\n  AND NOT EXISTS(SELECT 1 FROM app_rels c WHERE c.relkind='S' AND has_sequence_privilege(current_user,c.oid,'USAGE,SELECT,UPDATE'))\n  AND NOT EXISTS(SELECT 1 FROM app_rels c WHERE c.relkind IN('r','p','v','m','f') AND\n      (has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER,REFERENCES') OR has_any_column_privilege(current_user,c.oid,'REFERENCES')))\n  AND NOT EXISTS(SELECT 1 FROM app_rels c WHERE c.relkind IN('r','p','v','m','f') AND NOT(c.nspname='platform' AND c.relname IN(SELECT tab FROM write_tables))\n      AND has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE'))\n  AND NOT EXISTS(SELECT 1 FROM app_rels c JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relkind IN('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped\n      AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT') AND NOT(c.nspname='platform' AND (c.relname IN(SELECT tab FROM write_tables) OR EXISTS(SELECT 1 FROM readcols p WHERE p.tab=c.relname AND p.col=a.attname))))\n  AND NOT EXISTS(SELECT 1 FROM readcols p WHERE NOT EXISTS(SELECT 1 FROM app_rels c JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.nspname='platform' AND c.relname=p.tab AND a.attname=p.col AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT')))\n  AND NOT EXISTS(SELECT 1 FROM write_tables w WHERE NOT EXISTS(SELECT 1 FROM app_rels c WHERE c.nspname='platform' AND c.relname=w.tab AND c.relkind IN('r','p') AND c.relrowsecurity AND has_table_privilege(current_user,c.oid,'SELECT') AND has_table_privilege(current_user,c.oid,'INSERT') AND has_table_privilege(current_user,c.oid,'UPDATE') AND\n      (SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid)=1 AND EXISTS(SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='a12_oro_only' AND p.polroles=ARRAY[r.oid] AND p.polcmd='*' AND p.polpermissive AND pg_get_expr(p.polqual,c.oid)='(org_id = ''oro''::text)' AND pg_get_expr(p.polwithcheck,c.oid)='(org_id = ''oro''::text)')))\n  AND (SELECT count(*) FROM safe_lock)=1\n  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname NOT LIKE 'pg\\_%' ESCAPE '\\' AND n.nspname<>'information_schema' AND p.prosecdef AND has_schema_privilege(current_user,n.oid,'USAGE') AND has_function_privilege(current_user,p.oid,'EXECUTE')\n    AND p.oid NOT IN(SELECT oid FROM safe_lock))\n) IS TRUE AS safe FROM runtime_role r;\n";
+// Bind the runtime to the independently reviewed primary row policies, not only column ACLs.
+export const primaryRowPolicySql = `WITH roles AS (
+ SELECT oid,rolname FROM pg_roles WHERE rolname IN ('oro_a12_runtime','oro_a12_lock_owner')
+), expected(tab,name,command,role_name,qual_sha,check_expr) AS (
+ VALUES
+ ('jobs','a12_oro_jobs_read','r','oro_a12_runtime','5c695781c09b8f781503877b25c0b32e769e90872541cda907160ec9e0c3a602',NULL::text),
+ ('jobs','a12_oro_lock_read','r','oro_a12_lock_owner','01d47a1a177c147f7e1f78dc03d35f904e3ceffc86bb3893a5ca779f83fe1fb5',NULL::text),
+ ('jobs','a12_oro_lock_only','w','oro_a12_lock_owner','01d47a1a177c147f7e1f78dc03d35f904e3ceffc86bb3893a5ca779f83fe1fb5','false'),
+ ('job_visits','a12_oro_visits_read','r','oro_a12_runtime','19c3d3637784c664b3ebfa0df1e98dfb826bdec79f35483e7c03f204c781e520',NULL::text)
+), relations AS (
+ SELECT c.oid,c.relname,c.relrowsecurity,c.relforcerowsecurity
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='platform' AND c.relname IN ('jobs','job_visits') AND c.relkind='r'
+), applicable AS (
+ SELECT p.*,c.relname FROM pg_policy p JOIN relations c ON c.oid=p.polrelid
+ WHERE 0=ANY(p.polroles) OR EXISTS (SELECT 1 FROM roles r WHERE r.oid=ANY(p.polroles))
+)
+SELECT (
+ (SELECT count(*) FROM roles)=2
+ AND (SELECT count(*) FROM relations WHERE relrowsecurity AND NOT relforcerowsecurity)=2
+ AND (SELECT count(*) FROM applicable)=4
+ AND NOT EXISTS (
+ SELECT 1 FROM expected e WHERE NOT EXISTS (
+ SELECT 1 FROM applicable a JOIN roles r ON r.rolname=e.role_name
+ WHERE a.relname=e.tab AND a.polname=e.name AND a.polcmd::text=e.command
+ AND a.polroles=ARRAY[r.oid] AND a.polpermissive
+ AND encode(sha256(convert_to(pg_get_expr(a.polqual,a.polrelid),'UTF8')),'hex')=e.qual_sha
+ AND pg_get_expr(a.polwithcheck,a.polrelid) IS NOT DISTINCT FROM e.check_expr
+ ))) IS TRUE AS safe`;
 export async function assertA12RuntimePrincipal(query:Query):Promise<void>{
  const rows=await query<{safe:boolean}>(principalSql,[JSON.stringify(READ_COLUMNS),[...WRITE_TABLES],LOCK_BODY_SHA256]);
  if(rows.length!==1||rows[0]?.safe!==true)throw new A11StorageUnavailable();
+ const rowPolicies=await query<{safe:boolean}>(primaryRowPolicySql);
+ if(rowPolicies.length!==1||rowPolicies[0]?.safe!==true)throw new A11StorageUnavailable();
 }
+
