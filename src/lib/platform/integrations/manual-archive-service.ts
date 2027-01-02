@@ -10,12 +10,12 @@ import {verifyManualProviderApproval,type ManualProviderApproval} from './manual
 /** Internal-only service. The future operator endpoint must derive this selection
  * from authenticated owner state and private app-created Drive folder records.
  * No client-provided account, root, folder, role, callback or credential. */
-type Context=Readonly<{
+export type ManagedArchiveContext=Readonly<{
  query:Query;attest:(tx:Query)=>Promise<void>;actor:string;policy:ManagedDrivePolicy;
  accessToken:string;fetchImpl:typeof fetch;approvalSecret:string;now?:()=>number;
 }>;
 const deny=()=>Error('Manual archive operation denied.');
-async function admit(c:Context){
+async function admit(c:ManagedArchiveContext){
  await runQueryTransaction(c.query,async tx=>{
   await c.attest(tx);
   const p=c.policy;
@@ -23,21 +23,21 @@ async function admit(c:Context){
   if(rows.length!==1||rows[0]?.admitted!==true)throw deny();
  });
 }
-function bind(c:Context,m:ArchiveManifest){
+function bind(c:ManagedArchiveContext,m:ArchiveManifest){
  const p=c.policy;
  if(m.orgId!==p.orgId||m.legalEntityId!==p.legalEntityId||m.scopeId!==p.scopeId||m.sourceAccountId!==p.accountId||m.targetAccountId!==p.accountId||m.sourceObjectId!==p.sourceObjectId||m.targetRootId!==p.managedRootId||m.targetFolderId!==p.targetFolderId||m.sensitive!==false)throw deny();
 }
-function expectation(c:Context,m:ArchiveManifest,action:ManualProviderApproval['action']):ManualProviderApproval{
+function expectation(c:ManagedArchiveContext,m:ArchiveManifest,action:ManualProviderApproval['action']):ManualProviderApproval{
  return {lane:'archive',actor:c.actor,action,orgId:m.orgId,legalEntityId:m.legalEntityId,scopeId:m.scopeId,candidateSha256:archiveCandidateDigest(m,false)};
 }
-export async function previewManagedArchive(c:Context,filename:string){
+export async function previewManagedArchive(c:ManagedArchiveContext,filename:string){
  await admit(c);
  const transport=createManagedDriveHttp({...c,mode:'preview'});
  const provider=createManagedDrivePilot(transport,c.policy);
  const manifest=await provider.previewManifest(filename);bind(c,manifest);
  return {manifest,approval:expectation(c,manifest,'execute')};
 }
-export async function executeManagedArchive(c:Context,manifest:ArchiveManifest,token:string){
+export async function executeManagedArchive(c:ManagedArchiveContext,manifest:ArchiveManifest,token:string){
  const m=Object.freeze({...manifest});bind(c,m);
  const {approval,ledger}=await prepareApprovedArchiveLedger({query:c.query,manifest:m,actor:c.actor,sensitiveConfirmed:false,token,secret:c.approvalSecret,attest:c.attest,now:c.now});
  const provider=createManagedDrivePilot(createManagedDriveHttp({...c,mode:'execute',approvedManifest:m}),c.policy);
@@ -45,7 +45,7 @@ export async function executeManagedArchive(c:Context,manifest:ArchiveManifest,t
 }
 /** Recovery checks a durable reservation and the exact separate approval before
  * any provider read. Never registers, copies or advances the evidence state. */
-export async function recoverManagedArchive(c:Context,manifest:ArchiveManifest,token:string){
+export async function recoverManagedArchive(c:ManagedArchiveContext,manifest:ArchiveManifest,token:string){
  const m=Object.freeze({...manifest});bind(c,m);
  if(!verifyManualProviderApproval(token,expectation(c,m,'recover'),c.approvalSecret,c.now?.()??Date.now()))throw deny();
  await admit(c);

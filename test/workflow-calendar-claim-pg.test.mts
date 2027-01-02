@@ -1,3 +1,6 @@
+import {calendarBoundSelection} from "@/lib/platform/integrations/manual-provider-adapters";
+import {createManualProviderPost} from "@/lib/platform/integrations/manual-provider-entry";
+import {signJobsSession,JOBS_COOKIE} from "@/lib/jobs-app/session";
 import {reviewedFixtureSql,fixtureRoleSql} from "./provider-admission-fixture";
 import {previewManualCalendar,calendarApprovalValidator} from "@/lib/platform/integrations/manual-calendar-preview";
 import {prepareApprovedArchiveLedger,archiveCandidateDigest} from "@/lib/platform/integrations/manual-archive-ledger";
@@ -465,6 +468,47 @@ test("PG18 atomic calendar claim and manual provider review with scoped real rol
   assert.deepEqual(managed.writes,["POST"]);assert.equal([...managed.events.values()][0]?.location,address);
   await assert.rejects(dispatchManagedCalendar(mr,managed.managedTransport),/requires exact|denied/);
   assert.deepEqual(managed.writes,["POST"]);
+  // Same authenticated review endpoint and actual dedicated dispatcher store.
+  const entryVisit="visit-entry",entryHttp=new FakeCalendarHttp();entryHttp.managed=true;
+  await executeVisitCommand(storeA,actor,cmd11("add-entry",30,{kind:"add",visitId:entryVisit,itemIds:["work"],additionalReason:"operator fixture"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-entry",31,{kind:"record_access",visitId:entryVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-entry",32,{kind:"reschedule",visitId:entryVisit,expectedVisitRevision:1,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  process.env.JOBS_SESSION_SECRET="fixture-only-entry-secret";process.env.JOBS_ALLOWED_EMAILS=actor.actorId;process.env.INTERNAL_ALLOWED_EMAILS=actor.actorId;
+  const cookie=JOBS_COOKIE+"="+await signJobsSession(actor.actorId);
+  let transportLoads=0;
+  const entry=createManualProviderPost({enabled:()=>true,secret:()=>secret,now:()=>approvalTime,
+   resolve:async(email,s)=>email===actor.actorId&&s.business==="emoro"&&s.lane==="calendar"&&s.selectionId==="entry-fixture"?calendarBoundSelection({actor:email,scope:actor.scope,store:dispA,visitId:entryVisit,intentId:"book-entry",authorityRevision:11,visitRevision:2,resolveAdmission:async()=>({...admission,visitId:entryVisit,presentation:{address}}),approvalSecret:secret,now:()=>approvalTime,getTransport:async()=>{transportLoads++;return entryHttp.managedTransport;}}):null});
+  const eb={action:"preview",lane:"calendar",business:"emoro",selectionId:"entry-fixture"};
+  const eq=(body:unknown)=>new Request("https://fixture.example.test/jobs/api/provider-review",{method:"POST",headers:{origin:"https://fixture.example.test",cookie,"content-type":"application/json"},body:JSON.stringify(body)});
+  const previewResponse=await entry(eq(eb));assert.equal(previewResponse.status,200);
+  const review=await previewResponse.json();assert.equal(transportLoads,0);
+  const entryConfirm={...eb,action:"confirm",review:review.review,token:review.token};
+  address="Changed Fixture Road";assert.equal((await entry(eq(entryConfirm))).status,409);assert.equal(transportLoads,0);
+  address="123 Fixture Road";
+  const results=await Promise.all([entry(eq(entryConfirm)),entry(eq(entryConfirm))]);
+  assert.equal(results.filter(x=>x.status===200).length,1);assert.deepEqual(entryHttp.writes,["POST"]);
+  assert.equal([...entryHttp.events.values()][0]?.location,address);
+  assert.equal((await entry(eq(entryConfirm))).status,409);assert.deepEqual(entryHttp.writes,["POST"]);
+  const lostVisit="visit-entry-lost",lostHttp=new FakeCalendarHttp();lostHttp.managed=true;lostHttp.failAfterWrite=true;
+  await executeVisitCommand(storeA,actor,cmd11("add-entry-lost",33,{kind:"add",visitId:lostVisit,itemIds:["work"],additionalReason:"operator recovery fixture"}));
+  await executeVisitCommand(storeA,actor,cmd11("access-entry-lost",34,{kind:"record_access",visitId:lostVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
+  await executeVisitCommand(storeA,actor,cmd11("book-entry-lost",35,{kind:"reschedule",visitId:lostVisit,expectedVisitRevision:1,...moved,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
+  const lost=createManualProviderPost({enabled:()=>true,secret:()=>secret,now:()=>approvalTime,
+   resolve:async(email,s)=>{
+    if(email!==actor.actorId||s.business!=="emoro"||s.selectionId!=="entry-fixture")return null;
+    const record=(await db.query<{state:string;claimed_by:string|null}>("SELECT state,claimed_by FROM workflow_rel.calendar_intent WHERE intent_id='book-entry-lost'"))[0];
+    if(!record||!["pending","claimed","uncertain"].includes(record.state))return null;
+    return calendarBoundSelection({actor:email,scope:actor.scope,store:dispA,visitId:lostVisit,intentId:"book-entry-lost",authorityRevision:11,visitRevision:2,resolveAdmission:async()=>({...admission,visitId:lostVisit,presentation:{address}}),approvalSecret:secret,now:()=>approvalTime,recoveryClaimRef:record.claimed_by??undefined,getTransport:async()=>lostHttp.managedTransport});
+   }});
+  const firstLost=await (await lost(eq(eb))).json();
+  const oldReview={...eb,action:"confirm",review:firstLost.review,token:firstLost.token};
+  const lostResult=await (await lost(eq(oldReview))).json();assert.equal(lostResult.state,"uncertain");assert.deepEqual(lostHttp.writes,["POST"]);
+  // The original execute token must not authorize recovery or a retry.
+  assert.equal((await lost(eq(oldReview))).status,409);
+  lostHttp.failReadback=false;
+  const recoveryReview=await (await lost(eq(eb))).json();assert.equal(recoveryReview.display.operation,"verify existing event only");
+  const recovered=await (await lost(eq({...eb,action:"confirm",review:recoveryReview.review,token:recoveryReview.token}))).json();
+  assert.equal(recovered.state,"confirmed");assert.deepEqual(lostHttp.writes,["POST"]);
 
  }finally{
   for(const pool of pools)await pool.end().catch(()=>undefined);
