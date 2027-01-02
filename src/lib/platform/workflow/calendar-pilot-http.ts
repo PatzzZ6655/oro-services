@@ -19,6 +19,25 @@ const str=(x:unknown):x is string=>typeof x==="string"&&x.length>0;
 const obj=(x:unknown):x is Obj=>!!x&&typeof x==="object"&&!Array.isArray(x);
 const sha=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const eventId=/^[0-9a-f]{64}$/;
+const syntheticCalendarDescription="One-time synthetic integration validation; no customers";
+const secondaryCalendarId=/^[a-z0-9_.-]{1,220}@group\.calendar\.google\.com$/i;
+export function privateSyntheticCalendarMetadata(value:unknown,policy:Policy):boolean{
+ return secondaryCalendarId.test(policy.calendarId)&&obj(value)&&value.id===policy.calendarId&&value.summary===policy.calendarSummary&&
+   str(policy.calendarSummary)&&policy.calendarSummary.startsWith("ORO synthetic ")&&value.description===syntheticCalendarDescription&&value.primary!==true&&value.deleted!==true;
+}
+export function ownerOnlySyntheticCalendarAcl(value:unknown,ownerEmail:string):boolean{
+ if(!obj(value)||value.nextPageToken||!Array.isArray(value.items)||value.items.length<1||value.items.length>2)return false;
+ let ownerCount=0,publicDenials=0;
+ for(const a of value.items){
+  if(!obj(a)||!obj(a.scope))return false;
+  if(a.role==="owner"&&a.scope.type==="user"&&a.scope.value===ownerEmail){ownerCount++;continue;}
+  // Google's explicitly 'none' role grants no access, including to the public.
+  // Do not ignore any positive access grant, unknown scope, duplicate, or page.
+  if(a.role==="none"&&a.scope.type==="default"&&a.scope.value===undefined){publicDenials++;continue;}
+  return false;
+ }
+ return ownerCount===1&&publicDenials<=1;
+}
 const marker=(p:CalendarDispatchPlan)=>({oroGeneration:p.generationId,oroPlan:calendarDispatchDigest(p),oroCase:sha([p.orgId,p.legalEntityId,p.jobId,p.visitId]),oroProjection:"melbourne-60m-v1"});
 function slot(p:CalendarDispatchPlan){
  if(!p.slot)throw fail();
@@ -57,7 +76,7 @@ async function jsonBounded(res:Response):Promise<unknown>{
 }
 function client(t:Transport){
  const p=Object.freeze({...t.policy}),token=t.accessToken,fetcher=t.fetchImpl;
- if(!/^[A-Za-z0-9_.@-]{1,256}$/.test(p.calendarId)||p.calendarId.toLowerCase()==="primary"||
+ if(!secondaryCalendarId.test(p.calendarId)||p.calendarId.toLowerCase()==="primary"||
  !/^[A-Za-z0-9_.+@-]{1,256}$/.test(p.ownerEmail)||!p.ownerEmail.includes("@")||p.calendarId.toLowerCase()===p.ownerEmail.toLowerCase()||!p.calendarSummary.startsWith("ORO synthetic ")||
  !str(token)||/[\x00-\x20\x7f]/.test(token)||typeof fetcher!=="function")throw fail();
  const cal=encodeURIComponent(p.calendarId),base="/calendar/v3/calendars/"+cal;
@@ -74,12 +93,12 @@ function client(t:Transport){
   return {status:r.status,data:await jsonBounded(r)};
  };
  const admit=async()=>{
-  const c=await request("GET","/calendar/v3/users/me/calendarList/"+cal);
-  if(c.status!==200||!obj(c.data)||c.data.id!==p.calendarId||c.data.summary!==p.calendarSummary||c.data.accessRole!=="owner"||c.data.primary===true||c.data.deleted===true)throw fail();
+  // Exact Calendar metadata and positive owner-only ACL prove admission without
+  // a broad calendarList permission. No fallback to a primary calendar.
+  const c=await request("GET",base);
+  if(c.status!==200||!privateSyntheticCalendarMetadata(c.data,p))throw fail();
   const acl=await request("GET",base+"/acl?maxResults=250");
-  if(acl.status!==200||!obj(acl.data)||acl.data.nextPageToken||!Array.isArray(acl.data.items)||acl.data.items.length!==1)throw fail();
-  const a=acl.data.items[0];
-  if(!obj(a)||a.role!=="owner"||!obj(a.scope)||a.scope.type!=="user"||a.scope.value!==p.ownerEmail)throw fail();
+  if(acl.status!==200||!ownerOnlySyntheticCalendarAcl(acl.data,p.ownerEmail))throw fail();
  };
  const read=(id:string)=>{if(!eventId.test(id))throw fail();return request("GET",base+"/events/"+id);};
  const mutate=async(r:CalendarDispatchReservation)=>{

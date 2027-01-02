@@ -247,7 +247,7 @@ test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker 
   await executeVisitCommand(storeA,actor,cmd11("access-durable",12,{kind:"record_access",visitId:durableVisit,expectedVisitRevision:0,reason:"verified",evidenceRef:"synthetic-call"}));
   await executeVisitCommand(storeA,actor,cmd11("book-durable",13,{kind:"reschedule",visitId:durableVisit,expectedVisitRevision:1,...slot,agreed:true,appointmentEvidenceRef:"synthetic-agreed",reason:"booked"}));
   const durableIntent:CalendarIntent={...executionIntent,intentId:"book-durable",visitId:durableVisit};
-  const admission:CalendarAdmission={...actor.scope,visitId:durableVisit,calendarId:"isolated-calendar@example.test",ownership:"new_managed"};
+  const admission:CalendarAdmission={...actor.scope,visitId:durableVisit,calendarId:"isolated-calendar@group.calendar.google.com",ownership:"new_managed"};
   const reserve=(store:typeof storeA,intentId:string,revision:number,claimRef:string,a=admission)=>reserveCalendarDispatchInTransaction(store,actor.scope,durableVisit,intentId,11,revision,claimRef,async()=>a);
   await assert.rejects(claimCalendarIntentInTransaction(storeA,actor.scope,durableIntent,2,"old-claim"),/requires immutable dispatch plan/);
   await assert.rejects(reserve(storeA,"book-durable",2,"historical",{...admission,ownership:"historical_review"}),/requires exact/);
