@@ -24,7 +24,7 @@ test("primary job action precedes optional step history, and origin is restricte
   assert.match(home,/Test jobs \(\{testWaiting.length\}\)/);
   assert.ok(home.indexOf("Find a job") < home.indexOf(">To do<"));
   assert.match(home,/jobByKey\.get/);
-  assert.match(home,/item.href.startsWith\("\/jobs\/job\/"\) \? \{\}/);
+  assert.match(home,/href=\{actions\.href\} \{\.\.\.\(actions\.href\.startsWith\("\/jobs\/job\/"\) \? \{\}/);
 });
 
 test("step logging and undo share one synchronous action gate and show confirmed feedback", () => {
