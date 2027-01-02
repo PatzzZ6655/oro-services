@@ -2,7 +2,7 @@ import {calendarDispatchDigest,planCalendarDispatch,type CalendarAdmission,type 
 import {checkedCase,sameCase,type CaseIdentity} from "./work-scope";
 import {requireOperationalWriter,requireTrustedVisitIntents,type WorkflowTransactionStore} from "./authority";
 
-export type CalendarDispatchReservation={claimRef:string;plan:CalendarDispatchPlan;planSha256:string};
+export type CalendarDispatchReservation={claimRef:string;plan:CalendarDispatchPlan;planSha256:string;previousPlan?:CalendarDispatchPlan};
 const failed=()=>Error("Calendar dispatch reservation denied.");
 /** Isolated candidate, no active worker. Admission must be resolved by a trusted
  * server under the canonical scope lock, not by caller-supplied request data.
@@ -10,7 +10,8 @@ const failed=()=>Error("Calendar dispatch reservation denied.");
 export async function reserveCalendarDispatchInTransaction(
  store:WorkflowTransactionStore,scope:CaseIdentity,visitId:string,intentId:string,
  expectedAuthorityRevision:number,expectedVisitRevision:number,claimRef:string,
- resolveAdmission:()=>Promise<CalendarAdmission>
+ resolveAdmission:()=>Promise<CalendarAdmission>,
+ validatePlan?:(plan:CalendarDispatchPlan)=>void
 ):Promise<CalendarDispatchReservation>{
  if(typeof claimRef!=="string"||!/^[A-Za-z0-9_.:@-]{1,256}$/.test(claimRef))throw failed();
  return store.withLockedCase(scope,async tx=>{
@@ -21,11 +22,13 @@ export async function reserveCalendarDispatchInTransaction(
   const records=await tx.readCalendarDispatchRecords(visitId);
   const plan=planCalendarDispatch(scope,visit,await resolveAdmission(),records);
   if(plan.intentId!==intentId)throw failed();
+  validatePlan?.(plan);
   const current=records.find(r=>r.intent.intentId===intentId)?.intent;
   if(!current||current.state!=="pending")throw failed();
   const planSha256=calendarDispatchDigest(plan);
   if(await tx.reserveCalendarDispatch(current,claimRef,plan,planSha256)!==1)throw failed();
-  return {claimRef,plan,planSha256};
+  const previousPlan=records.find(r=>r.intent.intentId===plan.previousIntentId)?.plan;
+  return {claimRef,plan,planSha256,...(previousPlan?{previousPlan}:{})};
  });
 }
 /** Load only an existing exact claim in active/held state for read-only
@@ -46,6 +49,8 @@ export async function readCalendarDispatchReservation(
    row.intent.claimRef!==claimRef||!["claimed","uncertain","confirmed"].includes(row.intent.state)||
    row.plan.intentId!==intentId||row.plan.visitId!==visitId||row.plan.visitRevision!==row.intent.visitRevision||
    row.planSha256!==calendarDispatchDigest(row.plan))throw failed();
-  return {claimRef,plan:row.plan,planSha256:row.planSha256};
+  const previous=row.plan.previousIntentId?records.find(r=>r.intent.intentId===row.plan!.previousIntentId):undefined;
+  if(row.plan.previousIntentId&&(!previous?.plan||previous.intent.state!=="confirmed"||previous.planSha256!==calendarDispatchDigest(previous.plan)||!sameCase(scope,previous.plan)||previous.plan.calendarId!==row.plan.calendarId||previous.plan.visitId!==visitId))throw failed();
+  return {claimRef,plan:row.plan,planSha256:row.planSha256,...(previous?.plan?{previousPlan:previous.plan}:{})};
  });
 }
