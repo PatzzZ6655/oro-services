@@ -241,6 +241,14 @@ test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker 
    await q(dispatchSql);
   });
   await db.query(`GRANT UPDATE(dispatch_plan,dispatch_sha256) ON workflow_rel.calendar_intent TO "${writer}"; GRANT SELECT(google_calendar_event_id) ON platform.jobs TO "${writer}"; GRANT SELECT(event_id) ON platform.job_visits TO "${writer}"`);
+  // The six permitted evidence columns are sufficient. A dispatcher must not
+  // receive table-wide UPDATE, identity mutation, delete or truncate.
+  const grants=(await poolA.query("SELECT has_table_privilege(current_user,'workflow_rel.calendar_intent','UPDATE') AS table_update, has_column_privilege(current_user,'workflow_rel.calendar_intent','state','UPDATE') AS state_update, has_column_privilege(current_user,'workflow_rel.calendar_intent','dispatch_plan','UPDATE') AS plan_update, has_column_privilege(current_user,'workflow_rel.calendar_intent','job_id','UPDATE') AS job_update")).rows[0];
+  assert.deepEqual(grants,{table_update:false,state_update:true,plan_update:true,job_update:false});
+  await assert.rejects(poolA.query("UPDATE workflow_rel.calendar_intent SET job_id=job_id WHERE false"),/permission denied/);
+  await assert.rejects(poolA.query("DELETE FROM workflow_rel.calendar_intent WHERE false"),/permission denied/);
+  await assert.rejects(poolA.query("TRUNCATE workflow_rel.calendar_intent"),/permission denied/);
+
   const cmd11=(intentId:string,expectedCaseRevision:number,change:VisitCommand["change"]):VisitCommand=>({...command(intentId,expectedCaseRevision,change),expectedAuthorityRevision:11});
   const durableVisit="visit-durable";
   await executeVisitCommand(storeA,actor,cmd11("add-durable",11,{kind:"add",visitId:durableVisit,itemIds:["work"],additionalReason:"durable plan fixture"}));
