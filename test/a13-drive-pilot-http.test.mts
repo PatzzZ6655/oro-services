@@ -3,7 +3,7 @@ import test from "node:test";
 import {createDrivePilotHttp} from "@/lib/platform/sweep/drive-pilot-http";
 import type {DrivePilotPolicy,DrivePilotTransport} from "@/lib/platform/sweep/drive-pilot";
 
-const policy:DrivePilotPolicy={orgId:"synthetic",legalEntityId:"demo",scopeId:"pilot",accountId:"owner-id",accountRootId:"root-id",testRootId:"test-id",sourceFolderId:"source-folder",targetFolderId:"target-folder",sourceObjectId:"source-id"};
+const policy:DrivePilotPolicy={orgId:"synthetic",legalEntityId:"demo",scopeId:"pilot",accountId:"owner-id",accountRootId:"root-id",rootMarker:"a".repeat(64),testRootId:"test-id",sourceFolderId:"source-folder",targetFolderId:"target-folder",sourceObjectId:"source-id"};
 const target="target-generated";
 const idsRequest={method:"GET",path:"/drive/v3/files/generateIds?count=1&space=drive&type=files"} as const;
 const makeJson=(obj:unknown)=>new Response(JSON.stringify(obj),{headers:{"content-type":"application/json"}});
@@ -62,4 +62,13 @@ test("bounded binary body rejects advertised or streamed oversize, malformed JSO
  const malformed=fixture(async()=>new Response("not-json",{headers:{"content-type":"application/json"}}));await assert.rejects(malformed.transport(idsRequest));
  const redirect=fixture(async()=>new Response(null,{status:302,headers:{location:"https://evil.invalid"}}));assert.equal((await redirect.transport(request)).status,302);assert.equal(redirect.called.length,1);
  const denied=fixture(async()=>new Response("private provider error",{status:403}));assert.deepEqual(await denied.transport(request),{status:403});
+});
+
+test("per-file transport rejects both My Drive root alias and resolved parent identity before any network call",async()=>{
+ const f=fixture();const fields="id,name,mimeType,parents,trashed,shared,ownedByMe,owners(permissionId),driveId,headRevisionId,size,appProperties,isAppAuthorized,capabilities(canDownload,canAddChildren)";
+ for(const id of ["root",policy.accountRootId]){
+  await assert.rejects(f.transport({method:"GET",path:"/drive/v3/files/"+id+"?"+new URLSearchParams({fields})}));
+  await assert.rejects(f.transport({method:"GET",path:"/drive/v3/files/"+id+"/permissions?"+new URLSearchParams({fields:"nextPageToken,permissions(id,type,role,deleted,allowFileDiscovery)",pageSize:"100"})}));
+ }
+ assert.equal(f.called.length,0);
 });

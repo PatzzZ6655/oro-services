@@ -43,6 +43,7 @@ function mockDrive(policy: DrivePilotPolicy, bytes: Uint8Array, mimeType: string
     [policy.sourceFolderId, policy.testRootId],
     [policy.targetFolderId, policy.testRootId],
   ] as const) metadata.set(id, ownerMeta(policy.accountId, id, folderMime, parent));
+  Object.assign(metadata.get(policy.testRootId)!,{name:"ORO synthetic A13 fixture",isAppAuthorized:true,appProperties:{a13PilotRoot:policy.rootMarker}});
   metadata.set(policy.sourceObjectId, {
     ...ownerMeta(policy.accountId, policy.sourceObjectId, mimeType, policy.sourceFolderId),
     name: filename, headRevisionId: "source-rev-1", size: String(bytes.length),
@@ -78,7 +79,7 @@ function mockDrive(policy: DrivePilotPolicy, bytes: Uint8Array, mimeType: string
     }
     if (u.pathname === "/drive/v3/about") return { status: 200, json: { user: { permissionId: account } } };
     if (u.pathname === "/drive/v3/files/generateIds") return { status: 200, json: { ids: [copyId] } };
-    if (u.pathname === "/drive/v3/files/root") return { status: 200, json: metadata.get(policy.accountRootId) };
+    if (u.pathname === "/drive/v3/files/root" || u.pathname.includes("/files/"+policy.accountRootId)) throw Error("unapproved My Drive root inspection");
     const parts = u.pathname.split("/");
     const objectId = parts[4];
     if (!objectId || !metadata.has(objectId)) return { status: 404 };
@@ -131,7 +132,7 @@ async function apply075(db: Awaited<ReturnType<typeof openIsolatedPg>>) {
 function policyFor(tag: string, entity: "emoro" | "emporo"): DrivePilotPolicy {
   return {
     orgId: "oro", legalEntityId: entity, scopeId: `${tag}-scope`,
-    accountId: `${entity}-owner`, accountRootId: `${entity}-root`, testRootId: `${tag}-pilot-root`,
+    accountId: `${entity}-owner`, accountRootId: `${entity}-root`, rootMarker: "a".repeat(64), testRootId: `${tag}-pilot-root`,
     sourceFolderId: `${tag}-source-folder`, targetFolderId: `${tag}-target-folder`, sourceObjectId: `${tag}-source-pdf`,
   };
 }

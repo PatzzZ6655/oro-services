@@ -8,7 +8,7 @@ const host = "https://www.googleapis.com";
 const idShape = /^[A-Za-z0-9_-]{1,160}$/;
 const maxBytes = 5 * 1024 * 1024;
 const jsonLimit = 64 * 1024;
-const metadataFields = "id,name,mimeType,parents,trashed,shared,ownedByMe,owners(permissionId),driveId,headRevisionId,size,appProperties,capabilities(canDownload,canAddChildren)";
+const metadataFields = "id,name,mimeType,parents,trashed,shared,ownedByMe,owners(permissionId),driveId,headRevisionId,size,appProperties,isAppAuthorized,capabilities(canDownload,canAddChildren)";
 const permissionFields = "nextPageToken,permissions(id,type,role,deleted,allowFileDiscovery)";
 const mimeTypes = ["application/octet-stream", "application/pdf", "text/plain", "image/jpeg", "image/png"];
 const fail = () => new Error("Drive pilot transport rejected request");
@@ -73,7 +73,7 @@ export function createDrivePilotHttp(input:{
 }):DrivePilotTransport {
   const p=Object.freeze({...input.policy});
   const ids=[p.accountRootId,p.testRootId,p.sourceFolderId,p.targetFolderId,p.sourceObjectId];
-  if(ids.some(x=>typeof x!=="string"||!idShape.test(x)||x==="root"||x==="generateIds")||new Set(ids).size!==ids.length||typeof p.accountId!=="string"||!idShape.test(p.accountId)||
+  if(ids.some(x=>typeof x!=="string"||!idShape.test(x)||x==="root"||x==="generateIds")||new Set(ids).size!==ids.length||typeof p.accountId!=="string"||!idShape.test(p.accountId)||typeof p.rootMarker!=="string"||!/^[a-f0-9]{64}$/.test(p.rootMarker)||
      typeof input.accessToken!=="string"||!input.accessToken.trim()||/[\x00-\x20\x7f]/.test(input.accessToken))throw fail();
   const token=input.accessToken;
   const requestFetch=input.fetchImpl??fetch;
@@ -86,7 +86,7 @@ export function createDrivePilotHttp(input:{
     const url=new URL(request.path,host);
     if(url.origin!==host||url.hash||url.pathname!==request.path.split("?")[0])throw fail();
     const path=url.pathname;
-    const permittedIds=new Set([...ids,...(target?[target]:[])]);
+    const permittedIds=new Set([...ids.slice(1),...(target?[target]:[])]);
     let media=false, generation=false;
     if(request.method==="GET"){
       if(request.body!==undefined||request.contentType!==undefined)throw fail();
@@ -95,8 +95,6 @@ export function createDrivePilotHttp(input:{
       }else if(path==="/drive/v3/files/generateIds"){
         if(target||idRequested||!exactParams(url,{count:"1",space:"drive",type:"files"}))throw fail();
         idRequested=true;generation=true;
-      }else if(path==="/drive/v3/files/root"){
-        if(!exactParams(url,{fields:metadataFields}))throw fail();
       }else{
         const match=/^\/drive\/v3\/files\/([A-Za-z0-9_-]{1,160})(\/permissions)?$/.exec(path);
         if(!match||!permittedIds.has(match[1]))throw fail();

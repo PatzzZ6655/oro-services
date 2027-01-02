@@ -5,7 +5,7 @@ import {createDrivePilotHttp} from "@/lib/platform/sweep/drive-pilot-http";
 import { archiveOnce, archiveManifestHash, shaArchiveBytes, inspectHeldArchive, type ArchiveCopy, type ArchiveManifest, type ArchiveEvent, type ArchiveLedger } from "@/lib/platform/sweep/archive-contract";
 
 const bytes=new TextEncoder().encode("synthetic test contents only");
-const policy:DrivePilotPolicy={orgId:"sandbox-org",legalEntityId:"sandbox-entity",scopeId:"sandbox-pilot",accountId:"permission-owner",accountRootId:"account-root",testRootId:"pilot-root",sourceFolderId:"source-folder",targetFolderId:"target-folder",sourceObjectId:"synthetic-source"};
+const policy:DrivePilotPolicy={orgId:"sandbox-org",legalEntityId:"sandbox-entity",scopeId:"sandbox-pilot",accountId:"permission-owner",accountRootId:"account-root",rootMarker:"a".repeat(64),testRootId:"pilot-root",sourceFolderId:"source-folder",targetFolderId:"target-folder",sourceObjectId:"synthetic-source"};
 const targetObjectId="generated-copy-id";
 const folderMime="application/vnd.google-apps.folder";
 function fake(){
@@ -13,6 +13,7 @@ function fake(){
  const calls:Parameters<DrivePilotTransport>[0][]=[]; const metadata=new Map<string,Meta>();const permissions=new Map<string,unknown[]>();let postMode="ok",sourceByte:Uint8Array=bytes,copyByte:Uint8Array=bytes,postCount=0,account=policy.accountId;
  function ownerMeta(id:string,mimeType:string,parent?:string):Meta {return {id,mimeType,parents:parent?[parent]:[],trashed:false,shared:false,ownedByMe:true,owners:[{permissionId:policy.accountId}],capabilities:{canDownload:true,canAddChildren:true}};}
  for(const [id,parent] of [[policy.accountRootId,undefined],[policy.testRootId,policy.accountRootId],[policy.sourceFolderId,policy.testRootId],[policy.targetFolderId,policy.testRootId]] as const)metadata.set(id,ownerMeta(id,folderMime,parent));
+ Object.assign(metadata.get(policy.testRootId)!,{name:"ORO synthetic A13 fixture",isAppAuthorized:true,appProperties:{a13PilotRoot:policy.rootMarker}});
  metadata.set(policy.sourceObjectId,{...ownerMeta(policy.sourceObjectId,"text/plain",policy.sourceFolderId),name:"synthetic.txt",headRevisionId:"source-rev-1",size:String(bytes.length)});
  const own=[{id:policy.accountId,type:"user",role:"owner"}];
  const transport:DrivePilotTransport=async req=>{
@@ -30,7 +31,7 @@ function fake(){
   }
   if(u.pathname==="/drive/v3/about")return {status:200,json:{user:{permissionId:account}}};
   if(u.pathname==="/drive/v3/files/generateIds")return {status:200,json:{ids:[targetObjectId]}};
-  if(u.pathname==="/drive/v3/files/root")return {status:200,json:metadata.get(policy.accountRootId)};
+  if(u.pathname==="/drive/v3/files/root"||u.pathname.includes("/files/"+policy.accountRootId))throw Error("unapproved My Drive root inspection");
   const parts=u.pathname.split("/");const objectId=parts[4];if(!objectId || !metadata.has(objectId))return {status:404};
   if(parts[5]==="permissions")return {status:200,json:{permissions:permissions.get(objectId)??own}};
   if(parts.length===5 && u.searchParams.get("alt")==="media")return {status:200,bytes:objectId===policy.sourceObjectId?new Uint8Array(sourceByte):new Uint8Array(copyByte)};
@@ -175,4 +176,19 @@ test("fixed HTTP transport carries exact pilot bytes through private boundary, o
  assert.equal(await run(),"registered");assert.equal(await run(),"already_reserved");assert.equal(f.postCount(),1);
  assert.deepEqual(f.events.map(e=>e.state),["copied","verified","registered"]);
  assert.ok(f.calls.every(x=>!x.path.includes("/revisions/")));
+});
+
+test("per-file scope uses only the app-created root, and blocks missing marker, moved or shared root, without inspecting My Drive",async()=>{
+ const f=fake();const provider=createDrivePilot(f.transport,policy);
+ assert.equal((await provider.prepareTarget()).targetRootId,policy.testRootId);
+ assert.ok(f.calls.every(x=>!x.path.includes('/files/root')&&!x.path.includes('/files/'+policy.accountRootId)));
+ for(const mutation of [
+  (root:Record<string,unknown>)=>{root.appProperties={a13PilotRoot:"b".repeat(64)}},
+  (root:Record<string,unknown>)=>{root.isAppAuthorized=false},
+  (root:Record<string,unknown>)=>{root.parents=["other-parent"]},
+  (root:Record<string,unknown>)=>{root.shared=true},
+ ]){
+  const bad=fake();mutation(bad.metadata.get(policy.testRootId)!);const p=createDrivePilot(bad.transport,policy);
+  await assert.rejects(p.prepareTarget());assert.equal(bad.postCount(),0);
+ }
 });
