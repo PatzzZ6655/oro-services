@@ -1,0 +1,21 @@
+{
+  "readColumns": {
+    "jobs": ["notion_id","business","title","status","status_raw","address","priority","emergency","work_order_number","email_thread_id","scheduled_at","google_calendar_event_id","intro_email_status","notion_created_at","edited_at","contact_state","inactive","customer_id","wf_org","wf_phase","key_collect_event_id","key_return_event_id","waiting_event_id"],
+    "contacts": ["notion_id","business","name"],
+    "job_tenants": ["job_id","business","name","phone","email"],
+    "quotes": ["notion_id","business","job_id","quote_number","status","copied_at"],
+    "invoices": ["notion_id","business","job_id","invoice_number","invoice_type","status","paid_date","copied_at","inactive"],
+    "contact_mutes": ["job_id","kind","value"],
+    "job_step_log": ["id","job_id","business","step_key","recorded_at","deleted_at"],
+    "invoice_audit": ["id","number","action","at"],
+    "job_edits": ["id","job_id","business","action","at"],
+    "status_edits": ["id","job_id","business","to_status","at"],
+    "billing_events": ["id","doc_id","action","at"],
+    "billing_docs": ["id","job_id","business","number","is_test"],
+    "job_visits": ["job_id","event_id"],
+    "schema_migrations": ["migration_id","checksum"]
+  },
+  "writeTables": ["workbench_a12_state","workbench_sync_cursors","workbench_evidence_events","workbench_calendar_events","workbench_review_items"],
+  "org": "oro",
+  "notes": "Offline proposed column contract derived from main source; exact full route/schema CI not run. A11 readiness booking_cards information_schema column inspection still needs safe catalog-only replacement, no grant to booking data. This is ORO internal role, not SaaS tenant security."
+}

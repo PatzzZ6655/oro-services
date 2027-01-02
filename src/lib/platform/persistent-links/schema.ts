@@ -41,7 +41,7 @@ export async function detectA11LinkSchemaStatus(query:Query):Promise<A11SchemaSt
         WHERE n.nspname='platform' AND convalidated AND conname=ANY($3::text[])) AS constraints,
        (SELECT count(*)::int FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='platform' AND i.indisvalid AND i.indisready AND i.indisunique AND c.relname=ANY($4::text[])) AS indexes,
-       EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='platform' AND table_name='booking_cards' AND column_name='first_notification_planned_at' AND data_type='timestamp with time zone') AS planned,
+       EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='platform' AND c.relname='booking_cards' AND a.attname='first_notification_planned_at' AND a.attnum>0 AND NOT a.attisdropped AND a.atttypid='timestamp with time zone'::regtype) AS planned,
        (SELECT count(*)::int FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='platform' AND t.tgname=ANY($5::text[]) AND t.tgdeferrable AND t.tginitdeferred AND t.tgenabled IN ('O','A')) AS deferred
     `,[triggers.map(x=>x[0]),triggers.map(x=>x[1]),constraintNames,indexNames,["a11_quote_terminal_audit","a11_booking_pending_consistency","a11_request_pending_consistency"]]);
