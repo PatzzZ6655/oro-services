@@ -1,6 +1,7 @@
 "use client";
 
 import {WorkflowVisitPanel} from "./workflow-visit-panel";
+import {ManualProviderPanel,type ManualProviderSelection} from "./manual-provider-panel";
 import {HistoricalFinancialPanel} from "./historical-financial-panel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -94,7 +95,7 @@ type ListedQuote = {
   pdfUrl?: string;
 };
 
-export function JobRecordScreen({ id, business }: { id: string; business: Business }) {
+export function JobRecordScreen({ id, business, manualCalendar }: { id: string; business: Business;manualCalendar?:ManualProviderSelection }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const invoiceAsked = searchParams.get("invoice") === "1";
@@ -418,7 +419,7 @@ export function JobRecordScreen({ id, business }: { id: string; business: Busine
       />:null}
       {workspace === "work" && vacantAccess && !job.operationalWorkflow ? <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-950">{guidedNext(job.status, true)?.text}</p> : null}
       <section id="job-workspace-work" aria-label="Work" className={workspace === "work" ? "grid gap-4 min-w-0 min-[1100px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1100px]:items-start" : "hidden"}>
-        {job.operationalWorkflow?<WorkflowVisitPanel display={job.operationalWorkflow} business={business} jobId={id} onReload={load}/>:<>
+        {job.operationalWorkflow?<div className="flex flex-col gap-4 min-w-0"><WorkflowVisitPanel display={job.operationalWorkflow} business={business} jobId={id} onReload={load}/>{manualCalendar&&job.operationalWorkflow.kind==="verified"?<ManualProviderPanel key={manualCalendar.selectionId} selection={manualCalendar} onReload={load}/>:null}</div>:<>
         <div className="flex min-w-0 flex-col gap-4">
         {reviewContact ? (
           <section className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">

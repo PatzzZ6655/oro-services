@@ -256,4 +256,16 @@ test("managed service requires scoped admission before IO and durable reservatio
  const recovery=sealManualProviderApproval({...preview.approval,action:"recover"},c.approvalSecret,time);
  assert.equal(await recoverManagedArchive(c,preview.manifest,recovery),"verified_copy");assert.equal(f.postCount(),1);assert.deepEqual(events,[1,2,3]);
  time+=300001;await assert.rejects(recoverManagedArchive(c,preview.manifest,recovery));
+ const {archiveBoundSelection}=await import("@/lib/platform/integrations/manual-provider-adapters");
+ const {createManualProviderPost}=await import("@/lib/platform/integrations/manual-provider-entry");
+ const {signJobsSession,JOBS_COOKIE}=await import("@/lib/jobs-app/session");
+ process.env.JOBS_SESSION_SECRET="fixture-only-session-secret";process.env.JOBS_ALLOWED_EMAILS=c.actor;process.env.INTERNAL_ALLOWED_EMAILS=c.actor;
+ const cookie=JOBS_COOKIE+"="+await signJobsSession(c.actor);
+ const adapter=archiveBoundSelection({actor:c.actor,orgId:policyManaged.orgId,scopeId:policyManaged.scopeId,legalEntityId:policyManaged.legalEntityId,sourceObjectId:policyManaged.sourceObjectId,filename:preview.manifest.filename,recoveryManifest:preview.manifest,getContext:async()=>c});
+ const post=createManualProviderPost({enabled:()=>true,secret:()=>c.approvalSecret,now:()=>time,resolve:async(actor,s)=>actor===c.actor&&s.lane==="archive"&&s.business==="emoro"&&s.selectionId==="exact-fixture"?adapter:null});
+ const base={action:"preview",lane:"archive",business:"emoro",selectionId:"exact-fixture"};
+ const req=(body:unknown)=>new Request("https://fixture.example.test/jobs/api/provider-review",{method:"POST",headers:{origin:"https://fixture.example.test",cookie,"content-type":"application/json"},body:JSON.stringify(body)});
+ const pr=await (await post(req(base))).json();assert.equal(pr.display.destination,"Verify existing private copy only");
+ const result=await (await post(req({...base,action:"confirm",review:pr.review,token:pr.token}))).json();
+ assert.equal(result.state,"verified_copy");assert.equal(result.ok,true);assert.equal(f.postCount(),1);assert.deepEqual(events,[1,2,3]);
 });
