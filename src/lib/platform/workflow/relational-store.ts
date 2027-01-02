@@ -53,6 +53,11 @@ export function createRelationalWorkflowStore(query:Query,attest:(tx:Query,scope
     return r[0]?{...scope,intentId:r[0].intent_id,fingerprint:r[0].fingerprint,caseRevision:r[0].case_revision,visitId:r[0].visit_id}:null;
    },
    calendarIntentsForVisit:async id=>(await tx<{intent_id:string;visit_id:string;visit_revision:number;action:CalendarIntent["action"];state:CalendarIntent["state"]}>(`SELECT intent_id,visit_id,visit_revision,action,state FROM workflow_rel.calendar_intent WHERE org_id=$1 AND business=$2 AND job_id=$3 AND visit_id=$4`,[...args,id])).map(r=>({...scope,intentId:r.intent_id,visitId:r.visit_id,visitRevision:r.visit_revision,action:r.action,state:r.state})),
+   claimPendingCalendarIntent:async(intentId,visitId,visitRevision,claimRef)=>{
+    if(row.wf_phase!=="active")throw Error("Provider intent cannot be claimed.");
+    const updated=await tx<{intent_id:string}>(`UPDATE workflow_rel.calendar_intent SET state='claimed',claimed_by=$6 WHERE org_id=$1 AND business=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND state='pending' AND visit_revision=$7 RETURNING intent_id`,[...args,intentId,visitId,claimRef,visitRevision]);
+    return updated.length;
+   },
    save:async(next,receipt,calendar)=>{
     checkedCase(next,scope);
     if(saved||!sameCase(receipt,scope)||row.wf_phase!=="active"||next.revision!==facts.revision+1||receipt.caseRevision!==next.revision||!eq(next.items,facts.items))throw Error("Invalid relational command.");
@@ -74,7 +79,7 @@ export function createRelationalWorkflowStore(query:Query,attest:(tx:Query,scope
     const updated=await tx(`UPDATE platform.jobs SET wf_case_revision=$4 WHERE wf_org=$1 AND business=$2 AND notion_id=$3 AND wf_case_revision=$5 AND wf_authority_revision=$6 RETURNING notion_id`,[...args,next.revision,facts.revision,row.wf_authority_revision]);
     if(updated.length!==1)throw Error("Case revision changed.");
     await tx(`INSERT INTO workflow_rel.receipt VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[...args,receipt.intentId,receipt.fingerprint,receipt.caseRevision,receipt.visitId,visit.revision]);
-    if(calendar)await tx(`INSERT INTO workflow_rel.calendar_intent VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[...args,calendar.intentId,calendar.visitId,calendar.visitRevision,calendar.action,calendar.state]);
+    if(calendar)await tx(`INSERT INTO workflow_rel.calendar_intent(org_id,business,job_id,intent_id,visit_id,visit_revision,action,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[...args,calendar.intentId,calendar.visitId,calendar.visitRevision,calendar.action,calendar.state]);
     saved=true;
    }
   } satisfies LockedWorkflowTransaction);

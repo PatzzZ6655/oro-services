@@ -26,6 +26,11 @@ export function createWorkflowFixtureStore(query:Query):WorkflowTransactionStore
       const list=await tx<{intent_id:string;visit_id:string;visit_revision:number;action:CalendarIntent["action"];state:CalendarIntent["state"]}>(`SELECT intent_id,visit_id,visit_revision,action,state FROM workflow_fixture.calendar_intent WHERE org_id=$1 AND entity_id=$2 AND job_id=$3 AND visit_id=$4`,[...params,visitId]);
       return list.map(i=>({...scope,intentId:i.intent_id,visitId:i.visit_id,visitRevision:i.visit_revision,action:i.action,state:i.state}));
     },
+    claimPendingCalendarIntent:async(intentId,visitId,visitRevision,claimRef)=>{
+      const updated=await tx<{intent_id:string}>(`UPDATE workflow_fixture.calendar_intent SET state='claimed' WHERE org_id=$1 AND entity_id=$2 AND job_id=$3 AND intent_id=$4 AND visit_id=$5 AND state='pending' AND visit_revision=$6 RETURNING intent_id`,[...params,intentId,visitId,visitRevision]);
+      void claimRef;
+      return updated.length;
+    },
     save:async (next:CaseFacts,receipt:WorkflowReceipt,calendar:CalendarIntent|null)=>{
       if(saved||!sameCase(receipt,scope)||receipt.caseRevision!==row.case_revision+1||next.revision!==receipt.caseRevision||
        calendar&&(!sameCase(calendar,scope)||calendar.intentId!==receipt.intentId||calendar.visitId!==receipt.visitId||calendar.state!=="pending"))throw Error("Invalid transaction payload.");

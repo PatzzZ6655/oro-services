@@ -28,6 +28,8 @@ export type LockedWorkflowTransaction={
  authority:AuthorityRead;facts:CaseFacts;
  receipt:(intentId:string)=>Promise<WorkflowReceipt|null>;
  calendarIntentsForVisit:(visitId:string)=>Promise<CalendarIntent[]>;
+ /** Conditional pending -> claimed. Returns the number of rows updated. */
+ claimPendingCalendarIntent:(intentId:string,visitId:string,visitRevision:number,claimRef:string)=>Promise<number>;
  save:(next:CaseFacts,receipt:WorkflowReceipt,calendar:CalendarIntent|null)=>Promise<void>;
 };
 export type WorkflowTransactionStore={withLockedCase:<T>(scope:CaseIdentity,fn:(tx:LockedWorkflowTransaction)=>Promise<T>)=>Promise<T>};
@@ -53,7 +55,7 @@ export async function executeVisitCommand(store:WorkflowTransactionStore,actor:W
    return old;
   }
   let priorIntents:CalendarIntent[]=[];
-  if(cmd.change.kind==="reschedule"||cmd.change.kind==="cancel"||cmd.change.kind==="record_access"){
+  if(cmd.change.kind==="reschedule"||cmd.change.kind==="cancel"||cmd.change.kind==="record_access"||cmd.change.kind==="record_no_access"||cmd.change.kind==="depart"||cmd.change.kind==="arrive"||cmd.change.kind==="complete"){
    priorIntents=await tx.calendarIntentsForVisit(cmd.change.visitId);
    if(priorIntents.some(i=>!sameCase(i,scope)||i.visitId!==cmd.change.visitId||i.state==="claimed"||i.state==="uncertain"||cmd.change.kind==="record_access"&&i.state==="pending"))
     throw Error("Calendar operation requires reconciliation before changing this visit.");
@@ -68,8 +70,16 @@ export async function executeVisitCommand(store:WorkflowTransactionStore,actor:W
   // A pending earlier calendar operation becomes stale after a new visit
   // revision. Carry reconciliation forward so a booked -> proposed -> cancelled
   // sequence cannot strand the old event. A claimed/uncertain one was held above.
-  const needsReconcile=previous?.status==="booked"||priorIntents.some(i=>i.state==="pending");
-  const calendar:CalendarIntent|null=cmd.change.kind==="add"||cmd.change.kind==="record_access"?null:
+  // Visit revision advances on every visit edit, including attendance.
+  // Calendar revision advances only when the appointment itself changes:
+  // book/reschedule, cancel, or no-access that retires a booked slot.
+  // Depart, arrive and complete keep the existing calendar revision so a
+  // pending booking intent stays claimable and is not duplicated.
+  const progressOnly=cmd.change.kind==="depart"||cmd.change.kind==="arrive"||cmd.change.kind==="complete";
+  const retiredBooking=cmd.change.kind==="record_no_access"||cmd.change.kind==="cancel";
+  const needsReconcile=previous?.status==="booked"||priorIntents.some(i=>i.state==="pending")
+   ||retiredBooking&&(Boolean(previous?.history.some(h=>h.status==="booked"))||priorIntents.some(i=>i.action==="reconcile_slot"));
+  const calendar:CalendarIntent|null=cmd.change.kind==="add"||cmd.change.kind==="record_access"||progressOnly?null:
    visit.status!=="booked"&&!needsReconcile?null:
    {...scope,intentId:cmd.intentId,visitId:visit.id,visitRevision:visit.revision,action:visit.status==="booked"?"reconcile_slot":"remove_slot",state:"pending"};
   await tx.save(next,receipt,calendar);
@@ -93,8 +103,54 @@ export function reconcileCalendarIntent(intent:CalendarIntent,scope:CaseIdentity
 /** Worker must claim in the same durable lock before any provider request.
  * If worker disappears, a claimed intent is held for reconciliation, not
  * automatically claimed again. This is a contract, not an active worker. */
-export function claimCalendarIntent(intent:CalendarIntent,scope:CaseIdentity,currentVisitRevision:number,claimRef:string):CalendarIntent{
- if(!sameCase(intent,scope)||intent.state!=="pending"||intent.visitRevision!==currentVisitRevision||!claimRef.trim())throw Error("Provider intent cannot be claimed.");
+/** Latest calendar revision is the newest intent for the visit. Attendance
+ * may raise the visit revision above that value without creating a new intent. */
+export function calendarRevisionForVisit(intents:readonly CalendarIntent[],visitId:string):number|null{
+ const rows=intents.filter(i=>i.visitId===visitId);
+ return rows.length?Math.max(...rows.map(i=>i.visitRevision)):null;
+}
+function sameIntent(a:CalendarIntent,b:CalendarIntent):boolean{
+ return sameCase(a,b)&&a.intentId===b.intentId&&a.visitId===b.visitId&&a.visitRevision===b.visitRevision&&a.action===b.action&&a.state===b.state;
+}
+/** The list must be the complete visit intent set loaded in the same locked
+ * transaction. A missing, empty, mixed-scope or duplicated list fails closed. */
+export function requireTrustedVisitIntents(scope:CaseIdentity,visitId:string,visitIntents:readonly CalendarIntent[]|undefined):readonly CalendarIntent[]{
+ if(!Array.isArray(visitIntents)||visitIntents.length===0)throw Error("Provider intent cannot be claimed.");
+ const seenIds=new Set<string>(),seenRevisions=new Set<number>();
+ for(const row of visitIntents){
+  if(!sameCase(row,scope)||row.visitId!==visitId||!row.intentId||!Number.isSafeInteger(row.visitRevision)||row.visitRevision<0)
+   throw Error("Provider intent cannot be claimed.");
+  if(seenIds.has(row.intentId)||seenRevisions.has(row.visitRevision))throw Error("Provider intent cannot be claimed.");
+  seenIds.add(row.intentId);seenRevisions.add(row.visitRevision);
+ }
+ return visitIntents;
+}
+export function claimCalendarIntent(intent:CalendarIntent,scope:CaseIdentity,currentVisitRevision:number,claimRef:string,visitIntents:readonly CalendarIntent[]):CalendarIntent{
+ const trusted=requireTrustedVisitIntents(scope,intent.visitId,visitIntents);
+ const present=trusted.filter(row=>sameIntent(row,intent));
+ const calendarRevision=calendarRevisionForVisit(trusted,intent.visitId);
+ const latest=trusted.filter(row=>row.visitRevision===calendarRevision);
+ if(!sameCase(intent,scope)||intent.state!=="pending"||!claimRef.trim()||present.length!==1||latest.length!==1||calendarRevision===null||intent.visitRevision!==calendarRevision||intent.visitRevision>currentVisitRevision)
+  throw Error("Provider intent cannot be claimed.");
  return {...intent,state:"claimed",claimRef};
+}
+/** Claim only from the intent list read under the same case lock, then persist
+ * pending -> claimed with a conditional update. A second or concurrent claim
+ * must affect zero rows and be rejected. */
+export async function claimCalendarIntentInTransaction(store:WorkflowTransactionStore,scope:CaseIdentity,intent:CalendarIntent,currentVisitRevision:number,claimRef:string):Promise<CalendarIntent>{
+ return store.withLockedCase(scope,async tx=>{
+  // A holding/prepared case must never start a provider action, even when
+  // it still contains a previously pending and otherwise valid intent.
+  if(tx.authority.kind!=="verified"||!sameCase(tx.authority.authority,scope)||tx.authority.authority.phase!=="active"||!Number.isSafeInteger(tx.authority.authority.revision)||tx.authority.authority.revision<0)
+   throw Error("Provider intent cannot be claimed.");
+  checkedCase(tx.facts,scope);
+  const visit=tx.facts.visits.find(v=>v.id===intent.visitId);
+  if(!visit||visit.revision!==currentVisitRevision)throw Error("Provider intent cannot be claimed.");
+  const visitIntents=await tx.calendarIntentsForVisit(intent.visitId);
+  const claimed=claimCalendarIntent(intent,scope,visit.revision,claimRef,visitIntents);
+  const updated=await tx.claimPendingCalendarIntent(intent.intentId,intent.visitId,intent.visitRevision,claimRef);
+  if(updated!==1)throw Error("Provider intent cannot be claimed.");
+  return claimed;
+ });
 }
 export function calendarRetryAllowed(intent:CalendarIntent,scope:CaseIdentity):boolean{return sameCase(intent,scope)&&intent.state==="pending";}

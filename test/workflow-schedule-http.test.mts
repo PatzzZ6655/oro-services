@@ -16,6 +16,7 @@ function fixture(){
   assert.deepEqual(s,scope);
   return fn({facts,authority:{kind:"verified",authority:{...scope,phase:"active",revision:2}},
    receipt:async id=>receipts.find(x=>x.intentId===id)??null,calendarIntentsForVisit:async id=>intents.filter(x=>x.visitId===id),
+   claimPendingCalendarIntent:async()=>0,
    save:async(n,r,c)=>{facts=n;receipts.push(r);if(c)intents.push(c)}
   });
  }};

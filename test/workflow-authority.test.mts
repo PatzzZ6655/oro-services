@@ -17,6 +17,12 @@ function memory(authority=active){
     const result=await fn({authority:{kind:"verified",authority},facts:local.facts,
       receipt:async id=>local.receipts.find(r=>r.intentId===id)??null,
       calendarIntentsForVisit:async id=>local.intents.filter(i=>i.visitId===id),
+      claimPendingCalendarIntent:async(intentId,visitId,visitRevision,claimRef)=>{
+       const row=local.intents.find(i=>i.intentId===intentId&&i.visitId===visitId&&i.visitRevision===visitRevision&&i.state==="pending");
+       if(!row)return 0;
+       local.intents=local.intents.map(i=>i===row?{...i,state:"claimed" as const,claimRef}:i);
+       return 1;
+      },
       save:async(n,r,c)=>{local.facts=n;local.receipts.push(r);if(c)local.intents.push(c);if(fail)throw Error("simulated rollback");}});
     facts=local.facts;receipts=local.receipts;intents=local.intents;return result;
    }finally{release();}
@@ -72,9 +78,10 @@ test("failure after tentative state/receipt/intent rolls back all three",async()
 test("provider worker claims one exact revision; uncertainty holds future change, no automatic retry",async()=>{
  const m=memory();for(const c of [add,access,schedule])await executeVisitCommand(m.store,actor,c);
  const pending=m.state().intents[0]!;
- assert.throws(()=>claimCalendarIntent(pending,scope,1,"claim"),/cannot be claimed/);
- const claimed=claimCalendarIntent(pending,scope,2,"claim-1");assert.equal(calendarRetryAllowed(claimed,scope),false);
- assert.throws(()=>claimCalendarIntent(claimed,scope,2,"claim-2"),/cannot be claimed/);
+ const bookedIntents=m.state().intents;
+ assert.throws(()=>claimCalendarIntent(pending,scope,1,"claim",bookedIntents),/cannot be claimed/);
+ const claimed=claimCalendarIntent(pending,scope,2,"claim-1",bookedIntents);assert.equal(calendarRetryAllowed(claimed,scope),false);
+ assert.throws(()=>claimCalendarIntent(claimed,scope,2,"claim-2",bookedIntents),/cannot be claimed/);
  const observed={intentId:claimed.intentId,visitId:claimed.visitId,visitRevision:claimed.visitRevision};
  const uncertain=reconcileCalendarIntent(claimed,scope,{...observed,state:"uncertain"});m.setIntent(uncertain);
  assert.equal(calendarRetryAllowed(uncertain,scope),false);
@@ -95,9 +102,9 @@ test("booking then proposed change then cancellation carries latest removal inte
  await executeVisitCommand(m.store,actor,cancel);
  const state=m.state(),latest=state.intents.at(-1)!;
  assert.equal(latest.action,"remove_slot");assert.equal(latest.visitRevision,4);
- assert.throws(()=>claimCalendarIntent(state.intents[0]!,scope,4,"stale-claim"),/cannot be claimed/);
- assert.throws(()=>claimCalendarIntent(state.intents[1]!,scope,4,"stale-claim"),/cannot be claimed/);
- assert.equal(claimCalendarIntent(latest,scope,4,"valid-claim").state,"claimed");
+ assert.throws(()=>claimCalendarIntent(state.intents[0]!,scope,4,"stale-claim",state.intents),/cannot be claimed/);
+ assert.throws(()=>claimCalendarIntent(state.intents[1]!,scope,4,"stale-claim",state.intents),/cannot be claimed/);
+ assert.equal(claimCalendarIntent(latest,scope,4,"valid-claim",state.intents).state,"claimed");
 });
 test("access edit cannot stale an unreconciled calendar reservation",async()=>{
  const m=memory();for(const c of [add,access,schedule])await executeVisitCommand(m.store,actor,c);

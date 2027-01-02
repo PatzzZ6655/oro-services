@@ -29,7 +29,7 @@ export function workflowDisplay(facts:CaseFacts,scope:CaseIdentity,authorityRevi
  const view=projectWorkCase(facts,scope);
  return {kind:"verified",work:view.work,nextLabel:labels[view.next],needsAction:view.next!=="none",revision:facts.revision,authorityRevision,
   workChoices:facts.items.filter(i=>i.authority==="approved"&&i.progress!=="complete").map(i=>({id:i.id,label:[i.description,i.location].filter(Boolean).join(" · ")})),
-  editableVisits:facts.visits.filter(v=>["needs_booking","proposed","booked"].includes(v.status)).map(v=>({id:v.id,revision:v.revision,status:v.status,date:v.date??"",time:v.time??"",access:v.access,itemIds:v.itemIds})),
+  editableVisits:facts.visits.filter(v=>["needs_booking","proposed","booked","departed","on_site"].includes(v.status)).map(v=>({id:v.id,revision:v.revision,status:v.status,date:v.date??"",time:v.time??"",access:v.access,itemIds:v.itemIds})),
   visits:facts.visits.flatMap(v=>v.date&&["booked","departed","on_site"].includes(v.status)?[{id:v.id,revision:v.revision,date:v.date,time:v.time??"",status:v.status as "booked"|"departed"|"on_site"}]:[])};
 }
 export const heldWorkflowDisplay=():OperationalDisplay=>({kind:"review",work:"unverified",nextLabel:"Review workflow evidence",needsAction:true,revision:null,visits:[]});

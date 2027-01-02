@@ -52,6 +52,9 @@ export function createWorkflowSchedulePost({resolveActor,store,storeForActor}:De
         if(Object.keys(c).some(k=>!["kind","visitId","expectedVisitRevision","reason","evidenceRef"].includes(k))||!reason(c.evidenceRef))
           return jobsJson({ok:false,message:"Record verified access evidence first."},400);
         change={kind:"record_access",visitId:c.visitId,expectedVisitRevision:c.expectedVisitRevision,reason:c.reason,evidenceRef:c.evidenceRef};
+      }else if(c.kind==="record_no_access"||c.kind==="depart"||c.kind==="arrive"||c.kind==="complete"){
+        if(Object.keys(c).some(k=>!["kind","visitId","expectedVisitRevision","reason"].includes(k)))return jobsJson({ok:false,message:"Choose only the visit for this attendance action."},400);
+        change={kind:c.kind,visitId:c.visitId,expectedVisitRevision:c.expectedVisitRevision,reason:c.reason};
       }else return jobsJson({ok:false,message:"Action unavailable."},400);
     }
     let actor:WorkflowActor|null;
