@@ -12,7 +12,7 @@ import { useClientReady } from "@/components/jobs/client-ready";
 import { VisitSwitch } from "@/components/jobs/visit-switch";
 import { Screen } from "@/components/jobs/ui";
 import { filterJobSearch } from "@/lib/jobs-app/job-search";
-import { jobsHomeRefreshLabel, jobsHomeShouldReload } from "@/lib/jobs-app/home-refresh";
+import { jobsHomeRefreshLabel, jobsHomeShouldReload, todayActionPolicy } from "@/lib/jobs-app/home-refresh";
 import { jobContactLine, jobsToDo, jobStepLinks, type TodoJob, type TodoRow } from "@/lib/jobs-app/next-step";
 import type { NoteJob } from "@/lib/jobs-app/note-groups";
 import { isSmsTestJob } from "@/lib/sms-job-statuses";
@@ -222,15 +222,16 @@ export function HomeScreen() {
             const previous = index > 0 ? todayFocusGroup(jobByKey.get(todayFocusKey(visibleWaiting[index-1]))) : null;
             const selected = focused ? todayFocusKey(focused) === key : false;
             const brand = isBusiness(item.business) ? businessLabel(item.business) : "Company needs review";
+            const actions = todayActionPolicy({ lastFetchFailed: jobsFailed, actionHref: item.href, jobId: item.jobId, business: item.business });
             return (
             <li key={key}>
               {group !== previous ? <p className="px-1 pb-2 pt-2 text-xs font-semibold uppercase tracking-wide text-neutral-600">{group === "visit" ? "Open visits" : group === "today" ? "Today’s appointments" : "Next actions"}</p> : null}
               <div className={`rounded-lg border px-3 py-2.5 ${selected ? "min-[1100px]:border-neutral-400 min-[1100px]:bg-neutral-50 border-neutral-200" : "border-neutral-200"}`}>
-              <Link href={item.href} {...(item.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="block min-[1100px]:hidden">
+              <Link href={actions.href} {...(actions.href.startsWith("/jobs/job/") ? {} : {target:"_blank",rel:"noopener noreferrer"})} className="block min-[1100px]:hidden">
                 <span className="block text-base font-semibold">{item.address}</span>
                 <span className="mt-1 block text-sm text-neutral-600">{brand} · {contact}</span>
                 <span className="mt-1 block text-sm">{job?.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
-                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">Next: {item.label}</span>
+                <span className="mt-1 inline-flex min-h-8 items-center rounded-full border border-black bg-black px-3 text-sm text-white">{actions.allowQuickActions ? `Next: ${item.label}` : "Open work order · verify refreshed data"}</span>
               </Link>
               <button type="button" aria-pressed={selected} onClick={() => setFocusedKey(key)} className="hidden w-full rounded text-left focus-visible:outline focus-visible:outline-2 min-[1100px]:block">
                 <span className="block break-words text-base font-semibold">{item.address}</span>
@@ -238,7 +239,7 @@ export function HomeScreen() {
                 <span className="mt-1 block text-sm text-neutral-700">{job?.operationalWorkflow?operationalWorkLabel(job.operationalWorkflow):statusDisplayLabel(job?.status ?? "") || "Needs review"}</span>
                 <span className="mt-1 block text-sm font-semibold">Next: {item.label}</span>
               </button>
-              <details className="mt-2">
+              {actions.allowQuickActions ? <details className="mt-2">
                 <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold">More actions</summary>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {phone ? <a href={`tel:${phone}`} onClick={() => { try { sessionStorage.setItem(`oro.callReturn.${item.jobId.replace(/-/g, "")}`, JSON.stringify({ jobId: item.jobId, business: item.business })); } catch { /* Call still opens. */ } }} className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Call</a> : null}
@@ -248,7 +249,7 @@ export function HomeScreen() {
                   <a href={`/jobs/leave?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">Leave</a>
                   <a href={`/sms?job=${encodeURIComponent(item.jobId)}&business=${encodeURIComponent(item.business)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-black px-3 text-sm font-semibold">SMS</a>
                 </div>
-              </details>
+              </details> : null}
               </div>
             </li>
             );

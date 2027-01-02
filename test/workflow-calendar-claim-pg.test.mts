@@ -485,8 +485,8 @@ test("PG18 atomic calendar claim and manual provider review with scoped real rol
   const entryConfirm={...eb,action:"confirm",review:review.review,token:review.token};
   address="Changed Fixture Road";assert.equal((await entry(eq(entryConfirm))).status,409);assert.equal(transportLoads,0);
   address="123 Fixture Road";
-  const results=await Promise.all([entry(eq(entryConfirm)),entry(eq(entryConfirm))]);
-  assert.equal(results.filter(x=>x.status===200).length,1);assert.deepEqual(entryHttp.writes,["POST"]);
+  const results=await Promise.all(Array.from({length:32},()=>entry(eq(entryConfirm))));
+  assert.equal(results.filter(x=>x.status===200).length,1);assert.equal(results.filter(x=>x.status===409).length,31);assert.deepEqual(entryHttp.writes,["POST"]);
   assert.equal([...entryHttp.events.values()][0]?.location,address);
   assert.equal((await entry(eq(entryConfirm))).status,409);assert.deepEqual(entryHttp.writes,["POST"]);
   const lostVisit="visit-entry-lost",lostHttp=new FakeCalendarHttp();lostHttp.managed=true;lostHttp.failAfterWrite=true;
