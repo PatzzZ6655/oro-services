@@ -30,6 +30,9 @@ export type LockedWorkflowTransaction={
  calendarIntentsForVisit:(visitId:string)=>Promise<CalendarIntent[]>;
  /** Conditional pending -> claimed. Returns the number of rows updated. */
  claimPendingCalendarIntent:(intentId:string,visitId:string,visitRevision:number,claimRef:string)=>Promise<number>;
+ /** Available only under a separately admitted evidence schema. */
+ readCalendarEvidence?:(intentId:string,visitId:string,visitRevision:number)=>Promise<CalendarIntent|null>;
+ writeCalendarEvidence?:(current:CalendarIntent,next:CalendarIntent)=>Promise<number>;
  save:(next:CaseFacts,receipt:WorkflowReceipt,calendar:CalendarIntent|null)=>Promise<void>;
 };
 export type WorkflowTransactionStore={withLockedCase:<T>(scope:CaseIdentity,fn:(tx:LockedWorkflowTransaction)=>Promise<T>)=>Promise<T>};

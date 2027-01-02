@@ -9,6 +9,7 @@ import type {Query} from "@/lib/jobs/queries";
 import {transitionN2Authority} from "@/lib/platform/cutover/n2-authority";
 import {executeVisitCommand,claimCalendarIntentInTransaction,type WorkflowActor,type VisitCommand,type CalendarIntent} from "@/lib/platform/workflow/authority";
 import {relationalWorkflowProof} from "./workflow-relational-store";
+import {recordCalendarEvidenceInTransaction} from "@/lib/platform/workflow/calendar-evidence";
 
 const sha=(sql:string)=>createHash("sha256").update(sql).digest("hex");
 
@@ -113,6 +114,36 @@ test("PG18 calendar claim is atomic, rolls back, and only one concurrent worker 
   const winner=await read();
   assert.equal(winner.state,"claimed");
   assert.ok(winner.claimed_by==="race-a"||winner.claimed_by==="race-b");
+
+  // Install only after the legacy atomic-claim rehearsal. No production schema.
+  const evidenceSql=readFileSync(new URL("../db/drafts/082-workflow-calendar-evidence.sql",import.meta.url),"utf8");
+  await assert.rejects(db.query(evidenceSql),/approved isolated database/);
+  await runQueryTransaction(db.query,async q=>{
+   await q("SET LOCAL oro.workflow_calendar_evidence_approved='1'");
+   await q(evidenceSql);
+  });
+  await db.query(`GRANT UPDATE(evidence_ref,provider_event_id) ON workflow_rel.calendar_intent TO "${writer}"`);
+  const claim=winner.claimed_by!;
+  const observation={intentId:"book",visitId:"visit-claim",visitRevision:2,state:"confirmed" as const,evidenceRef:"synthetic-proof",providerEventId:"synthetic-event"};
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeA,actor.scope,"wrong-worker",observation),/cannot be recorded/);
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeA,actor.scope,claim,{...observation,visitRevision:1}),/cannot be recorded/);
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeA,{...actor.scope,legalEntityId:"emporo"},claim,observation));
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeA,actor.scope,claim,{...observation,providerEventId:undefined}),/Confirm exact provider evidence/);
+  const uncertainty={intentId:observation.intentId,visitId:observation.visitId,visitRevision:2,state:"uncertain" as const};
+  assert.equal((await recordCalendarEvidenceInTransaction(storeA,actor.scope,claim,uncertainty)).state,"uncertain");
+  assert.equal((await read()).state,"uncertain");
+  await assert.rejects(db.query("UPDATE workflow_rel.calendar_intent SET state='claimed' WHERE job_id=$1",[jobId]),/cannot be replayed/);
+  await assert.rejects(claimCalendarIntentInTransaction(storeB,actor.scope,intent(),2,"replay"),/cannot be claimed/);
+  // Resolution of an already claimed operation is read-back only and may occur while held.
+  await db.query("UPDATE platform.jobs SET wf_phase='hold',wf_authority_revision=3 WHERE notion_id=$1",[jobId]);
+  const raceEvidence=await Promise.all([recordCalendarEvidenceInTransaction(storeA,actor.scope,claim,observation),recordCalendarEvidenceInTransaction(storeB,actor.scope,claim,observation)]);
+  assert.ok(raceEvidence.every(e=>e.state==="confirmed"&&e.providerEventId==="synthetic-event"));
+  const [persisted]=await db.query<{state:string;claimed_by:string;evidence_ref:string;provider_event_id:string}>("SELECT state,claimed_by,evidence_ref,provider_event_id FROM workflow_rel.calendar_intent WHERE job_id=$1",[jobId]);
+  assert.deepEqual(persisted,{state:"confirmed",claimed_by:claim,evidence_ref:"synthetic-proof",provider_event_id:"synthetic-event"});
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeB,actor.scope,claim,{...observation,providerEventId:"other-event"}),/cannot be overwritten/);
+  await assert.rejects(recordCalendarEvidenceInTransaction(storeB,actor.scope,claim,uncertainty),/cannot be overwritten/);
+  await assert.rejects(db.query("UPDATE workflow_rel.calendar_intent SET state='pending',claimed_by=NULL,evidence_ref=NULL,provider_event_id=NULL WHERE job_id=$1",[jobId]),/immutable/);
+
  }finally{
   for(const pool of pools)await pool.end().catch(()=>undefined);
   await db.query(`DROP ROLE IF EXISTS "${writer}"`).catch(()=>undefined);
