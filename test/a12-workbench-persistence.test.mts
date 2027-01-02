@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import pg from "pg";
+import {randomBytes} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {openIsolatedPg} from "./isolated-pg";
-import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
+import {runQueryTransaction,attachPgPoolTransaction} from "@/lib/platform/invoices/query-transaction";
+import type {Query} from "@/lib/jobs/queries";
+import {workflowFenceInstalled} from "@/lib/platform/workflow/legacy-fence";
+import {visibleA12Snapshot} from "@/lib/platform/workbench/workflow-overlay";
 import {computeMigrationChecksum} from "@/lib/platform/migrations/ledger";
 import {assertMigrationChecksumIntegrity,PRODUCTION_SCHEMA_MIGRATION_WHITELIST_POST_073} from "@/lib/platform/gmail-production/production-safe-entry";
 import {a12Enabled,a12SchemaStatus,A12_MIGRATION} from "@/lib/platform/workbench/a12/schema";
@@ -361,4 +366,53 @@ test("A9 admission permits only exact registered 077 append-only catalogue after
   await d.query("ALTER TABLE platform.service_catalogue DISABLE TRIGGER service_library_immutable");
   assert.deepEqual(await assertMigrationChecksumIntegrity({query:d.query,mode:"production"}),{ok:false,reason:"schema_077_incomplete"});
  }finally{await d.close()}
+});
+
+test("A12 restricted login loads durable Review with workflow fence metadata but no workflow_rel access",async()=>{
+ const d=await db();
+ const role="a12_fence_"+d.schema.slice(3);
+ let pool:pg.Pool|undefined;
+ let created=false;
+ try{
+  // Deliberately keep the independently owned workflow schema inaccessible to A12.
+  // The installed 078 receipt is a regular table; only its catalog identity is needed.
+  await d.query(`ALTER TABLE platform.jobs ADD COLUMN wf_org text, ADD COLUMN wf_phase text NOT NULL DEFAULT 'legacy',
+    ADD COLUMN wf_authority_revision bigint, ADD COLUMN wf_case_revision bigint;
+    CREATE SCHEMA workflow_rel; REVOKE ALL ON SCHEMA workflow_rel FROM PUBLIC;
+    CREATE TABLE workflow_rel.receipt(id text);`);
+  const gmail:A12GmailClient={configured:true,async read(){return {messages:[],historyId:"100",full:true,expired:false}}};
+  const calendar:A12CalendarClient={configured:true,async read(){return {events:[],nextToken:"fixture",full:true,expired:false}}};
+  await runA12Sync({query:d.query,now,platformReader:async()=>platform(),gmail,calendar});
+  const password=randomBytes(24).toString("hex");
+  await d.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`);
+  created=true;
+  await d.query(`GRANT USAGE ON SCHEMA platform TO "${role}";
+    GRANT SELECT(notion_id,business,wf_org,wf_phase) ON platform.jobs TO "${role}";
+    GRANT SELECT,UPDATE ON platform.workbench_a12_state,platform.workbench_sync_cursors,platform.workbench_evidence_events,
+      platform.workbench_calendar_events,platform.workbench_review_items TO "${role}";`);
+  const url=new URL(d.url);url.username=role;url.password=password;
+  pool=new pg.Pool({connectionString:url.href,max:2});pool.on("error",()=>undefined);
+  const q:Query=attachPgPoolTransaction(async(sql,params=[])=>(await pool!.query(sql,params)).rows as never[],pool);
+  assert.deepEqual(await q("SELECT has_schema_privilege(current_user,'workflow_rel','USAGE') AS allowed"),[{allowed:false}]);
+  // Reproduce the live failure without the fix: name resolution requires schema USAGE.
+  await assert.rejects(q("SELECT to_regclass('workflow_rel.receipt')"),/permission denied for schema workflow_rel/);
+  assert.equal(await workflowFenceInstalled(q,{}),true);
+  const state=await loadA12State(q,"oro",now);
+  assert.equal(state.revision,1);
+  const view=await visibleA12Snapshot(state,q,"fixture.staff@example.test","all");
+  assert.equal(view.durable,true);
+  assert.equal(view.revision,1);
+  await assert.rejects(q("SELECT * FROM workflow_rel.receipt"),/permission denied for schema workflow_rel/);
+  // Do not turn an incomplete or spoofed authority schema into a legacy fallback.
+  await d.query("ALTER TABLE workflow_rel.receipt RENAME TO receipt_fixture");
+  await assert.rejects(workflowFenceInstalled(q,{}),/missing or partial/);
+  await d.query("CREATE VIEW workflow_rel.receipt AS SELECT id FROM workflow_rel.receipt_fixture");
+  await assert.rejects(workflowFenceInstalled(q,{}),/unverified/);
+  await d.query("DROP VIEW workflow_rel.receipt; DROP TABLE workflow_rel.receipt_fixture; ALTER TABLE platform.jobs DROP COLUMN wf_org, DROP COLUMN wf_phase, DROP COLUMN wf_authority_revision, DROP COLUMN wf_case_revision");
+  assert.equal(await workflowFenceInstalled(q,{}),false);
+  await assert.rejects(workflowFenceInstalled(q,{PLATFORM_WORKFLOW_LEGACY_FENCE_REQUIRED:"1"}),/missing or partial/);
+ }finally{
+  try{if(pool)await pool.end();if(created){await d.query(`DROP OWNED BY "${role}"`);await d.query(`DROP ROLE "${role}"`);}}
+  finally{await d.close();}
+ }
 });

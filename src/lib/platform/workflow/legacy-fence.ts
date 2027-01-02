@@ -8,8 +8,12 @@ const key=(s:string)=>s.trim().toLowerCase().replace(/-/g,"");
 /** Durable schema discovery. A partially installed authority schema or a
  * failed probe cannot downgrade to legacy. No data changes or DDL. */
 export async function workflowFenceInstalled(query:Query,env:Env=process.env):Promise<boolean>{
+ // Catalog identity is visible to a scoped reader without granting USAGE on workflow_rel.
  const rows=await query<{columns:number;receipt:boolean}>(`SELECT
- count(*)::int AS columns,to_regclass('workflow_rel.receipt') IS NOT NULL AS receipt
+ count(*)::int AS columns,
+ (SELECT CASE WHEN count(*)=0 THEN false WHEN count(*)=1 AND bool_and(c.relkind='r') THEN true ELSE NULL::boolean END
+  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='workflow_rel' AND c.relname='receipt') AS receipt
  FROM pg_attribute WHERE attrelid=to_regclass('platform.jobs') AND NOT attisdropped
  AND attnum>0 AND attname IN('wf_org','wf_phase','wf_authority_revision','wf_case_revision')`);
  const r=rows[0];

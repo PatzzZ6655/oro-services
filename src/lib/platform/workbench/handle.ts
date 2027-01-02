@@ -23,12 +23,19 @@ export async function workbenchBootstrap(url: string,email?:string): Promise<Wor
   const parsed = new URL(url);
   const business = parseWorkbenchBusiness(parsed.searchParams.get("business"));
   if(a12Enabled()){
+    let stage:"open_query"|"load_state"|"workflow_overlay"="open_query";
     try{
       const query=await openA12Query();
+      stage="load_state";
       const state=await loadA12State(query);
       if(email===undefined)return a12Snapshot(state,business);
-      return visibleA12Snapshot(state,query,email,business);
-    }catch(e){if(email!==undefined)throw e;return a12Snapshot(emptyA12State(),business)}
+      stage="workflow_overlay";
+      return await visibleA12Snapshot(state,query,email,business);
+    }catch(e){
+      // Only a fixed stage code is logged; never expose exceptions, PII, SQL or credentials.
+      if(email!==undefined){console.warn("[a12-workbench] bootstrap failed",{stage});throw e;}
+      return a12Snapshot(emptyA12State(),business)
+    }
   }
   const platform = await readPlatformWorkbench();
   if(email!==undefined&&platform.mode==="live"){
