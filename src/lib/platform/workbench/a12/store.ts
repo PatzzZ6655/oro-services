@@ -1,3 +1,4 @@
+import {isA12ScopedTransaction} from "./runtime-scoped-tx";
 import type {Query} from "@/lib/jobs/queries";
 import {runQueryTransaction} from "@/lib/platform/invoices/query-transaction";
 import {canonicalJson,sha256Hex} from "@/lib/platform/quotes/online/hash";
@@ -105,7 +106,7 @@ export async function reviewA12Item(query:Query,input:{revision:number;business:
   if(input.action==="approve"){
    if(!item.jobId||state.cursors.length!==6||state.cursors.some(c=>c.status!=="healthy"||!c.lastSuccessAt||Date.parse(now)-Date.parse(c.lastSuccessAt)>30*60000)||state.unrouted>0||!state.jobs.some(j=>j.business===item.business&&j.jobId===item.jobId&&!/^(complete|closed|cancelled|canceled|bad debt|refund)/i.test(j.status)))throw new Error("Evidence is not ready for review approval.");
    const stored=state.jobs.find(j=>j.jobId===item.jobId&&j.business===item.business)!;
-   const [live]=await tx<{status:string|null;status_raw:string|null;edited_at:string|Date|null}>(`SELECT status,status_raw,edited_at FROM platform.jobs WHERE notion_id=$1 AND business=$2 AND coalesce(inactive,false)=false FOR SHARE`,[item.jobId,item.business]);
+   const [live]=await tx<{status:string|null;status_raw:string|null;edited_at:string|Date|null}>(isA12ScopedTransaction(tx)?`SELECT status,status_raw,edited_at FROM a12_priv.lock_job_snapshot($2,$1)`:`SELECT status,status_raw,edited_at FROM platform.jobs WHERE notion_id=$1 AND business=$2 AND coalesce(inactive,false)=false FOR SHARE`,[item.jobId,item.business]);
    if(!live||(live.status_raw||live.status||"").trim()!==stored.status.trim()||(stored.updatedAt&&live.edited_at&&iso(live.edited_at)!==stored.updatedAt))throw new A12Conflict();
   }
   const result=await tx<{idempotency_key:string}>("UPDATE platform.workbench_review_items SET status=$4,updated_at=$5 WHERE org_id=$1 AND business=$2 AND idempotency_key=$3 AND active=true AND status='pending' RETURNING idempotency_key",[org,input.business,input.idempotencyKey,input.action==="approve"?"approved":"dismissed",now]);
@@ -139,7 +140,7 @@ export async function chooseA12Match(query:Query,input:{revision:number;business
    const candidates=state.jobs.filter(j=>j.business===input.business&&j.jobId===input.jobId);
    if(candidates.length!==1||!isActiveJob(candidates[0]!)||!stored.includes(input.jobId)||!match.candidateJobIds.includes(input.jobId))throw new A12Conflict();
    const selected=candidates[0]!;
-   const live=await tx<{notion_id:string;business:string;status:string|null;status_raw:string|null;edited_at:Date|string|null;address:string|null;work_order_number:string|null;email_thread_id:string|null}>(`SELECT notion_id,business,status,status_raw,edited_at,address,work_order_number,email_thread_id FROM platform.jobs
+   const live=await tx<{notion_id:string;business:string;status:string|null;status_raw:string|null;edited_at:Date|string|null;address:string|null;work_order_number:string|null;email_thread_id:string|null}>(isA12ScopedTransaction(tx)?`SELECT notion_id,business,status,status_raw,edited_at,address,work_order_number,email_thread_id FROM a12_priv.lock_job_snapshot($2,$1)`:`SELECT notion_id,business,status,status_raw,edited_at,address,work_order_number,email_thread_id FROM platform.jobs
       WHERE notion_id=$1 AND business=$2 AND coalesce(inactive,false)=false FOR SHARE`,[input.jobId,input.business]);
    if(live.length!==1||(live[0]!.status_raw||live[0]!.status||"").trim()!==selected.status.trim()||
     (live[0]!.address??"")!==selected.address||(live[0]!.work_order_number??"")!==(selected.workOrderNumber??"")||(live[0]!.email_thread_id??"")!==(selected.emailThreadId??"")||
