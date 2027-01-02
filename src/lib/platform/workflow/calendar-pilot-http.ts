@@ -23,20 +23,25 @@ const syntheticCalendarDescription="One-time synthetic integration validation; n
 const secondaryCalendarId=/^[a-z0-9_.-]{1,220}@group\.calendar\.google\.com$/i;
 export function privateSyntheticCalendarMetadata(value:unknown,policy:Policy):boolean{
  return secondaryCalendarId.test(policy.calendarId)&&obj(value)&&value.id===policy.calendarId&&value.summary===policy.calendarSummary&&
-   str(policy.calendarSummary)&&policy.calendarSummary.startsWith("ORO synthetic ")&&value.description===syntheticCalendarDescription&&value.primary!==true&&value.deleted!==true;
+   str(policy.calendarSummary)&&policy.calendarSummary.startsWith("ORO synthetic ")&&value.description===syntheticCalendarDescription&&value.dataOwner===policy.ownerEmail&&policy.ownerEmail!==policy.calendarId&&value.primary!==true&&value.deleted!==true;
 }
-export function ownerOnlySyntheticCalendarAcl(value:unknown,ownerEmail:string):boolean{
- if(!obj(value)||value.nextPageToken||!Array.isArray(value.items)||value.items.length<1||value.items.length>2)return false;
- let ownerCount=0,publicDenials=0;
+export function ownerOnlySyntheticCalendarAcl(value:unknown,ownerEmail:string,calendarId:string):boolean{
+ if(!secondaryCalendarId.test(calendarId)||ownerEmail===calendarId||!obj(value)||value.nextPageToken||
+    !Array.isArray(value.items)||value.items.length<1||value.items.length>3)return false;
+ let ownerCount=0,calendarSelfCount=0,publicDenials=0;
  for(const a of value.items){
   if(!obj(a)||!obj(a.scope))return false;
-  if(a.role==="owner"&&a.scope.type==="user"&&a.scope.value===ownerEmail){ownerCount++;continue;}
-  // Google's explicitly 'none' role grants no access, including to the public.
-  // Do not ignore any positive access grant, unknown scope, duplicate, or page.
-  if(a.role==="none"&&a.scope.type==="default"&&a.scope.value===undefined){publicDenials++;continue;}
+  if(a.role==="owner"&&a.scope.type==="user"&&a.scope.value===ownerEmail&&a.id==="user:"+ownerEmail){ownerCount++;continue;}
+  // A real app-created secondary calendar may include an internal ACL principal
+  // equal to its own exact calendar ID. This is not a second human or app owner.
+  // Only this precise ID and canonical rule identity can be admitted, and the
+  // independently read Calendar dataOwner must already match the pinned human.
+  if(a.role==="owner"&&a.scope.type==="user"&&a.scope.value===calendarId&&a.id==="user:"+calendarId){calendarSelfCount++;continue;}
+  // Explicit no-access public rule is non-granting, not a positive ACL.
+  if(a.role==="none"&&a.scope.type==="default"&&a.scope.value===undefined&&a.id==="default"){publicDenials++;continue;}
   return false;
  }
- return ownerCount===1&&publicDenials<=1;
+ return ownerCount===1&&calendarSelfCount<=1&&publicDenials<=1;
 }
 const marker=(p:CalendarDispatchPlan)=>({oroGeneration:p.generationId,oroPlan:calendarDispatchDigest(p),oroCase:sha([p.orgId,p.legalEntityId,p.jobId,p.visitId]),oroProjection:"melbourne-60m-v1"});
 function slot(p:CalendarDispatchPlan){
@@ -53,10 +58,11 @@ function exactPoint(a:unknown,b:unknown):boolean{
  if("date" in b)return a.date===b.date&&!a.dateTime;
  return str(a.dateTime)&&str(b.dateTime)&&Number.isFinite(Date.parse(a.dateTime))&&Date.parse(a.dateTime)===Date.parse(b.dateTime)&&a.timeZone===b.timeZone&&!a.date;
 }
+// Google documents transparency as optional, with opaque (busy) as the default.
 function matches(e:unknown,p:CalendarDispatchPlan,owner:string):e is Obj{
  if(!obj(e)||e.id!==p.eventId||e.status!=="confirmed"||e.summary!=="ORO synthetic visit"||e.visibility!=="private"||
     e.eventType!=="default"||!obj(e.organizer)||e.organizer.self!==true||e.organizer.email!==owner||
-    e.recurringEventId||e.recurrence||e.attendeesOmitted||e.conferenceData||e.hangoutLink||e.attachments||e.description||e.location||e.transparency!=="opaque"||e.colorId||
+    e.recurringEventId||e.recurrence||e.attendeesOmitted||e.conferenceData||e.hangoutLink||e.attachments||e.description||e.location||(e.transparency!==undefined&&e.transparency!=="opaque")||e.colorId||
     (e.attendees!==undefined&&(!Array.isArray(e.attendees)||e.attendees.length!==0))||
     !obj(e.reminders)||e.reminders.useDefault!==false||
     (e.reminders.overrides!==undefined&&(!Array.isArray(e.reminders.overrides)||e.reminders.overrides.length!==0))||
@@ -98,7 +104,7 @@ function client(t:Transport){
   const c=await request("GET",base);
   if(c.status!==200||!privateSyntheticCalendarMetadata(c.data,p))throw fail();
   const acl=await request("GET",base+"/acl?maxResults=250");
-  if(acl.status!==200||!ownerOnlySyntheticCalendarAcl(acl.data,p.ownerEmail))throw fail();
+  if(acl.status!==200||!ownerOnlySyntheticCalendarAcl(acl.data,p.ownerEmail,p.calendarId))throw fail();
  };
  const read=(id:string)=>{if(!eventId.test(id))throw fail();return request("GET",base+"/events/"+id);};
  const mutate=async(r:CalendarDispatchReservation)=>{
